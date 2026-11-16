@@ -30,7 +30,7 @@ done
 [ -s /.factory/rootfs.tar.gz ] && [ -s /.factory/boot.tar.gz ] || {
     echo '出厂安装文件缺失，已停止安装。' >&2; exit 1;
 }
-echo '正在校验出厂安装文件 ...'
+echo '正在校验系统与引导文件 ...'
 (cd /.factory && sha256sum -c SHA256SUMS >/dev/null) || {
     echo '出厂安装文件校验失败，已停止安装。' >&2; exit 1;
 }
