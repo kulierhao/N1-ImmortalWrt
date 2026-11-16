@@ -59,4 +59,5 @@ jobs:
           python3 tests/test_packages.py
           python3 tests/test_native_flash.py
           python3 tests/test_backup.py
+          python3 tests/test_upstream_resolver.py
           node tests/test_upgrade_view.js

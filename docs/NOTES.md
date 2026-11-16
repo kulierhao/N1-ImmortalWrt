@@ -2,9 +2,10 @@
 
 ## 来源
 
-- 系统：ImmortalWrt 25.12.2 官方 armsr/armv8 ImageBuilder。
-- 打包：Flippy openwrt_packit，提交 `20b8de06f2bb54a4301d5188a99f7de7112d5544`。
-- 内核：`6.12.117-flippy-95+o`，归档与模块经过校验。
+- 系统：构建时自动选择 ImmortalWrt **25.12.x 最新稳定维护版**的官方 armsr/armv8 ImageBuilder，并核验官方 SHA256；不自动跳大版本或选 SNAPSHOT。
+- 打包：构建时解析 Flippy `openwrt_packit/master` 最新 Git 提交并固定本次 checkout；沿用项目针对 N1 的精简和保护补丁，若上游结构变更不匹配则停止构建。
+- 内核：构建时选择 Flippy 发行资源中最新的 **6.12.x** 完整归档，校验发布 SHA256、内核模块与 N1 DTB；不自动切换 6.18。
+- 软件：HomeProxy 和 sing-box 使用本次选定 ImmortalWrt 正式版对应的软件源及依赖解析结果，保存准确安装版本；Argon 取上游稳定 APK 配对版本并逐个核验 SHA256。
 - Btrfs firstboot：沿用 ophub 的恢复脚本，保留文件内来源与许可。
 
 版本、校验值和软件包清单位于 `config/`。构建信息保存在 `/etc/n1-build/`。

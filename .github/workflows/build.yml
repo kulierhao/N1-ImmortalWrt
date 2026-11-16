@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 name: N1-ImmortalWrt
-run-name: N1-ImmortalWrt · ${{ inputs.publish && inputs.release_tag || '25.12.2' }}
+run-name: N1-ImmortalWrt · ${{ inputs.publish && inputs.release_tag || 'stable build' }}
 
 # Manual builds and releases.
 on:
@@ -39,6 +39,31 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: 检查源码与构建配置
+        run: |
+          bash scripts/check-source.sh
+          python3 tests/test_upstream_resolver.py
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential btrfs-progs dosfstools parted \
+            util-linux uuid-runtime zstd qemu-utils qemu-user genisoimage squashfs-tools \
+            rsync curl jq python3 python3-yaml unzip tar gzip file binutils \
+            openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
+            xsltproc bzip2 xz-utils p7zip-full u-boot-tools
+
+      - name: 解析最新稳定版本并固定本次构建输入
+        id: upstream
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/resolve-upstreams.py
+          echo "N1_RESOLVED_ENV=$GITHUB_WORKSPACE/.work/resolved.env" >> "$GITHUB_ENV"
+          source .work/resolved.env
+          echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "ImmortalWrt $FIRMWARE_VERSION · Flippy $KERNEL_RELEASE · Argon $ARGON_PACKAGE_VERSION"
+
       - name: 校验发布标签
         if: inputs.publish
         env:
@@ -51,27 +76,11 @@ jobs:
           stamp="${RELEASE_TAG##*-}"
           [[ $(date -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2}" +%Y%m%d) == "$stamp" ]]
 
-      - name: 检查源码与构建配置
-        id: config
-        run: |
-          bash scripts/check-source.sh
-          source scripts/lib.sh
-          echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
-
-      - name: 安装构建依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential btrfs-progs dosfstools parted \
-            util-linux uuid-runtime zstd qemu-utils qemu-user genisoimage squashfs-tools \
-            rsync curl jq python3 python3-yaml unzip tar gzip file binutils \
-            openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
-            xsltproc bzip2 xz-utils p7zip-full u-boot-tools
-
-      - name: 检出指定版本的打包工具
+      - name: 检出最新已解析提交的 Flippy 打包工具
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: unifreq/openwrt_packit
-          ref: ${{ steps.config.outputs.packit_commit }}
+          ref: ${{ steps.upstream.outputs.packit_commit }}
           path: .work/flippy
           persist-credentials: false
 
@@ -87,6 +96,7 @@ jobs:
           python3 tests/test_packages.py
           python3 tests/test_native_flash.py
           python3 tests/test_backup.py
+          python3 tests/test_upstream_resolver.py
           node tests/test_upgrade_view.js
 
       - name: 构建 ImmortalWrt 根文件系统
@@ -168,7 +178,10 @@ jobs:
           [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
           {
             printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
-            printf 'Argon %s · HomeProxy %s · sing-box %s\n\n' "$ARGON_VERSION" "$PROXY_APP_VERSION" "$PROXY_CORE_VERSION"
+            app_version=$(awk -F= '$1=="luci-app-homeproxy" { print $2 }' firmware/resolved-package-versions.txt)
+            core_version=$(awk -F= '$1=="sing-box" { print $2 }' firmware/resolved-package-versions.txt)
+            [[ -n "$app_version" && -n "$core_version" ]]
+            printf 'Argon %s · HomeProxy %s · sing-box %s\n\n' "$ARGON_PACKAGE_VERSION" "$app_version" "$core_version"
             printf '默认地址：`192.168.2.2` · 用户：`root` · 密码：空\n\n'
             printf '[安装说明](https://github.com/%s#-安装到-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
           } > release-notes.md
