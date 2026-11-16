@@ -65,15 +65,56 @@ class FactoryInstall(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp); mounts=base/'mountinfo'; reached=base/'writes'
             mounts.write_text('1 0 179:1 / /mnt/emmc rw - vfat /dev/mmcblk2p1 rw\n')
-            helper=cleaned[a:b].replace('/proc/self/mountinfo',str(mounts))
+            helper=(project/'files/common/usr/libexec/n1/mounts.sh').read_text().replace('/proc/self/mountinfo',str(mounts))+cleaned[a:b]
             script='''error_msg() { exit 1; }
 EMMC_NAME=mmcblk2
-lsblk() { echo 179:1; }
+lsblk() { echo '/dev/mmcblk2p1 179:1  '; }
 umount() { return 1; }
 '''+helper+'n1_unmount_target\ntouch "'+str(reached)+'"\n'
             result=subprocess.run(['bash','-c',script])
             self.assertNotEqual(result.returncode,0)
             self.assertFalse(reached.exists())
+
+    def test_real_mountinfo_and_padded_lsblk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp); mounts=base/'mountinfo'; calls=base/'calls'
+            fixture=('40 31 179:1 / /mnt/mmcblk2p1 rw - vfat /dev/mmcblk2p1 rw\n'
+                     '42 31 0:40 / /mnt/mmcblk2p2 rw - btrfs /dev/mmcblk2p2 rw\n'
+                     '43 31 0:42 / /mnt/mmcblk2p3 rw - btrfs /dev/mmcblk2p3 rw\n'
+                     '41 31 179:4 / /mnt/mmcblk2p4 rw - ext4 /dev/mmcblk2p4 rw\n'
+                     '50 31 8:2 / / rw - btrfs /dev/sda2 rw\n'
+                     '51 31 8:1 / /boot rw - vfat /dev/sda1 rw\n'
+                     '52 31 179:1 /folder /mnt/deeper/space\\040dir rw - vfat /dev/mmcblk2p1 rw\n')
+            helper=(project/'files/common/usr/libexec/n1/mounts.sh').read_text().replace('/proc/self/mountinfo',str(mounts))
+            mocks='''lsblk() {
+    printf '/dev/mmcblk2   179:0  \\n/dev/mmcblk2p1 179:1  \\n/dev/mmcblk2p2 179:2  \\n/dev/mmcblk2p3 179:3  \\n/dev/mmcblk2p4 179:4  \\n'
+}
+umount() {
+    printf '%s\\n' "$1" >> "$TEST_CALLS"
+    python3 - "$TEST_MOUNTS" "$1" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]);target=sys.argv[2].replace(' ',chr(92)+'040')
+p.write_text(''.join(line for line in p.read_text().splitlines(True) if line.split()[4]!=target))
+PY
+}
+'''
+            mounts.write_text(fixture)
+            env={**os.environ,'TEST_MOUNTS':str(mounts),'TEST_CALLS':str(calls)}
+            result=subprocess.run(['bash','-c',helper+mocks+'n1_mountpoints /dev/mmcblk2'],env=env,capture_output=True,text=True,check=True)
+            self.assertEqual(set(result.stdout.splitlines()),{'/mnt/mmcblk2p1','/mnt/mmcblk2p2','/mnt/mmcblk2p3','/mnt/mmcblk2p4',r'/mnt/deeper/space\040dir'})
+            subprocess.run(['bash','-c',helper+mocks+'n1_unmount_device /dev/mmcblk2'],env=env,check=True)
+            self.assertEqual(calls.read_text().splitlines()[0],'/mnt/deeper/space dir')
+            self.assertEqual(len(calls.read_text().splitlines()),5)
+            self.assertIn('/dev/sda2',mounts.read_text())
+            self.assertIn('/dev/sda1',mounts.read_text())
+            self.assertNotIn('/dev/mmcblk2',mounts.read_text())
+            # Even umount returning success must not hide a remaining mount.
+            mounts.write_text(fixture)
+            result=subprocess.run(['bash','-c',helper+mocks+'umount() { :; }; n1_unmount_device /dev/mmcblk2'],env=env)
+            self.assertNotEqual(result.returncode,0)
+            result=subprocess.run(['bash','-c',helper+'lsblk() { return 1; }; n1_unmount_device /dev/mmcblk2'])
+            self.assertNotEqual(result.returncode,0)
 
     def test_factory_extraction(self):
         cleaned=module.clean(source)

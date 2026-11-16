@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
     files=['usr/bin/sing-box','usr/sbin/emmc','usr/sbin/n1-install','sbin/firstboot',
            'etc/init.d/n1-hardware','usr/libexec/n1/network-sync.sh','lib/modules/test/kernel/example.ko',
            'usr/libexec/n1/upgrade','usr/libexec/n1/backup','usr/libexec/n1/packages.sh',
+           'usr/libexec/n1/mounts.sh','etc/hotplug.d/block/10-mount',
            'www/luci-static/resources/n1/upgrade.js',
            'www/luci-static/resources/view/system/flash.js','etc/n1-build/identity.json','etc/n1-build/upgrade-abi',
            'etc/n1-build/source-commit','etc/n1-build/apk-keys.sha256','usr/share/n1/NOTICE']

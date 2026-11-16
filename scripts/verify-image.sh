@@ -58,9 +58,10 @@ btrfs property get -ts "$root/.snapshots/etc-000" ro | grep -qx 'ro=true'
 [[ -f "$temp/boot/config-$KERNEL_RELEASE" ]]
 grep -q "DISTRIB_RELEASE='$FIRMWARE_VERSION'" "$root/etc/openwrt_release"
 for file in "etc/init.d/$PROXY_SERVICE" www/cgi-bin/luci etc/uci-defaults/zz-spadesv-n1 usr/libexec/n1/proxy-preset.sh \
-    etc/init.d/n1-hardware usr/sbin/n1-install usr/sbin/emmc usr/libexec/n1/upgrade usr/libexec/n1/backup usr/libexec/n1/packages.sh usr/sbin/openwrt-install-amlogic; do
+    etc/init.d/n1-hardware usr/sbin/n1-install usr/sbin/emmc usr/libexec/n1/upgrade usr/libexec/n1/backup usr/libexec/n1/packages.sh usr/libexec/n1/mounts.sh usr/sbin/openwrt-install-amlogic; do
     [[ -x "$root/$file" && $(stat -c %u:%g "$root/$file") == 0:0 ]]
 done
+cmp "$project/files/common/etc/hotplug.d/block/10-mount" "$root/etc/hotplug.d/block/10-mount"
 [[ $(cat "$root/etc/n1-build/upgrade-abi") == 1 ]]
 cmp "$project/files/common/etc/n1-build/identity.json" "$root/etc/n1-build/identity.json"
 cmp "$project/NOTICE" "$root/usr/share/n1/NOTICE"

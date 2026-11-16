@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 # N1 dual-rootfs layout follows unifreq/openwrt_packit. Never writes bootloader.
 set -Eeuo pipefail
+source /usr/libexec/n1/mounts.sh
 umask 077
 image_loop=''
 image_root=''
@@ -42,16 +43,7 @@ layout() {
     upload=$stage/firmware.img.gz
 }
 unmount_loop_auto() {
-    local id escaped path
-    local -a ids
-    mapfile -t ids < <(lsblk -ln -o MAJ:MIN "$image_loop")
-    [[ ${#ids[@]} -gt 0 ]] || return 1
-    for id in "${ids[@]}"; do
-        while IFS= read -r escaped; do
-            printf -v path '%b' "$escaped"
-            umount "$path" || return 1
-        done < <(awk -v id="$id" '$3==id {print length($5),$5}' /proc/self/mountinfo | sort -rn | cut -d ' ' -f2-)
-    done
+    n1_unmount_device "$image_loop"
 }
 
 close_image() {
@@ -296,10 +288,10 @@ install() {
     echo "$root" >"$bootbackup/root-device"
     # Refuse any nested mount; unmount the one ordinary automount only.
     local mounts
-    mounts=$(lsblk -nr -o MOUNTPOINTS "$target" | sed '/^$/d')
+    mounts=$(n1_mountpoints "$target") || die '无法核验备用分区挂载状态'
     if [[ -n "$mounts" ]]; then
         [[ $(printf '%s\n' "$mounts" | wc -l) == 1 && "$mounts" == /mnt/${disk}p${inactive} ]] || die '备用分区有额外挂载，请先卸载'
-        umount "$mounts"
+        n1_unmount_device "$target" || die '备用分区卸载失败'
     fi
     mkdir -p "$mp"
     local uuid

@@ -54,6 +54,7 @@ required = [
     'www/luci-static/resources/view/system/n1-poweroff.js',
     'usr/libexec/n1/upgrade',
     'usr/libexec/n1/packages.sh',
+    'usr/libexec/n1/mounts.sh', 'etc/hotplug.d/block/10-mount',
     'etc/n1-build/identity.json', 'usr/share/n1/NOTICE',
     'etc/n1-build/apk-keys.sha256',
     'usr/libexec/n1/backup', 'www/luci-static/resources/n1/upgrade.js',

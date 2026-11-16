@@ -37,23 +37,9 @@ fi
     # Keep the original partition layout, but never guess by mountpoint names.
     a = source.index('swapoff -a\n')
     b = source.index('# Delete old partition if exists', a)
-    source = source[:a] + '''n1_unmount_target() {
-local id escaped mount_path
-local -a target_ids
-mapfile -t target_ids < <(lsblk -ln -o MAJ:MIN "/dev/${EMMC_NAME}")
-[[ ${#target_ids[@]} -gt 0 ]] || error_msg "无法读取目标设备分区"
-for id in "${target_ids[@]}"; do
-    while IFS= read -r escaped; do
-        [[ -n "$escaped" ]] || continue
-        printf -v mount_path '%b' "$escaped"
-        umount "$mount_path" || error_msg "无法卸载目标分区：$mount_path"
-    done < <(awk -v id="$id" '$3 == id { print length($5), $5 }' /proc/self/mountinfo | sort -rn | cut -d ' ' -f2-)
-done
-for id in "${target_ids[@]}"; do
-    if awk -v id="$id" '$3 == id { found=1 } END { exit !found }' /proc/self/mountinfo; then
-        error_msg "目标设备仍有挂载点，已停止安装"
-    fi
-done
+    source = source[:a] + '''source /usr/libexec/n1/mounts.sh || error_msg "挂载检查工具缺失"
+n1_unmount_target() {
+    n1_unmount_device "/dev/${EMMC_NAME}" || error_msg "目标分区卸载或挂载核验失败，已停止安装"
 }
 swapoff -a || error_msg "无法停用交换分区"
 n1_unmount_target

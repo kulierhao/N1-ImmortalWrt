@@ -87,6 +87,9 @@ with tempfile.TemporaryDirectory() as temporary:
     source = source.replace('536870912', '1048576').replace('2147483648', '8388608')
     mountinfo = work / 'mountinfo'
     mountinfo.write_text('')
+    mounts_helper = work / 'mounts.sh'
+    mounts_helper.write_text((PROJECT / 'files/common/usr/libexec/n1/mounts.sh').read_text().replace('/proc/self/mountinfo', str(mountinfo)))
+    source = source.replace('source /usr/libexec/n1/mounts.sh', 'source "' + str(mounts_helper) + '"')
     source = source.replace('/proc/self/mountinfo', str(mountinfo))
     helper.write_text(source)
     binary = work / 'bin'
@@ -113,7 +116,7 @@ stage=$2; upload=$stage/firmware.img.gz; target=fixture; source_root=$4
 sleep() { :; }
 df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nfixture 4194304 0 4194304 0%% /fixture\n'; }
 lsblk() {
-    if [[ "$*" == *MAJ:MIN* ]]; then echo 7:1000;
+    if [[ "$*" == *PATH,MAJ:MIN* ]]; then printf '%s\n' '/dev/loop999999 7:999  ' '/dev/loop999999p1 7:1000  ' '/dev/loop999999p2 7:1001  ';
     elif [[ "$*" != *MOUNTPOINTS* ]]; then echo 2147483648; fi
 }
 losetup() {
@@ -178,13 +181,23 @@ umount() { [[ "$1" == "$stage/"* ]]; }
     write(image_root / 'etc/n1-build/source-commit', COMMIT + '\n')
     mountinfo.write_text('10 1 7:1000 / /mnt/space\\040dir rw - vfat /dev/loop999999p1 rw\n'
                         '11 1 7:1000 / /mnt/nested/deeper rw - vfat /dev/loop999999p1 rw\n'
+                        '13 1 0:40 / /mnt/btrfs rw - btrfs /dev/loop999999p2 rw\n'
                         '12 1 8:1 / /untouched rw - ext4 /dev/sda1 rw\n')
     result = run('''image_loop=/dev/loop999999
-umount() { printf '%s\\n' "$1"; }
+umount() {
+    printf '%s\\n' "$1"
+    python3 - "''' + str(mountinfo) + '''" "$1" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]);target=sys.argv[2].replace(' ',chr(92)+'040')
+p.write_text(''.join(line for line in p.read_text().splitlines(True) if line.split()[4]!=target))
+PY
+}
 unmount_loop_auto
 ''')
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ['/mnt/nested/deeper', '/mnt/space dir']
+    assert result.stdout.splitlines() == ['/mnt/nested/deeper', '/mnt/space dir', '/mnt/btrfs']
+    assert '/dev/sda1' in mountinfo.read_text()
     mountinfo.write_text('')
 
     live_boot = work / 'live-boot'
