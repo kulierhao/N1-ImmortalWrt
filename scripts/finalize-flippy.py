@@ -43,6 +43,13 @@ for src, dst in {
     'balethirq.pl': 'usr/sbin/balethirq.pl',
 }.items():
     copy(packit / 'files' / src, root / dst, True)
+# N1 eth0 has no TCP segmentation offload. Keep IRQ/RPS and supported features.
+irq_helper = root / 'usr/sbin/balethirq.pl'
+irq_text = irq_helper.read_text()
+offload_loop = 'for my $offload (@offloads) {'
+assert irq_text.count(offload_loop) == 1, 'Unknown Flippy offload loop'
+irq_helper.write_text(irq_text.replace(offload_loop, offload_loop +
+    '\n            next if ($eth eq "eth0" && $offload eq "tcp-segmentation-offload");'))
 subprocess.run([sys.executable, str(project / 'scripts/clean-backup.py'),
                 str(root / 'usr/sbin/openwrt-backup')], check=True)
 copy(packit / 'files/s905d/balance_irq' , root / 'etc/balance_irq')

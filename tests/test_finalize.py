@@ -88,4 +88,35 @@ for mode in (0, 1):
         assert (fixture / 'dist/native-audit.json').is_file()
         assert not (root / 'usr/sbin/openwrt-update-amlogic').exists()
         assert not (root / 'usr/sbin/openwrt-ddbr').exists()
+        # Run the actual offload functions with fake ethtool, never host NICs.
+        helper = (root / 'usr/sbin/balethirq.pl').read_text()
+        upstream_helper = (packit / 'files/balethirq.pl').read_text()
+        boundary = 'sub get_eth_offload_status'
+        assert helper.split(boundary)[0] == upstream_helper.split(boundary)[0]
+        tools = base / 'tools'
+        tools.mkdir()
+        calls = base / 'ethtool.calls'
+        ethtool = tools / 'ethtool'
+        ethtool.write_text('''#!/bin/sh
+if [ "$1" = -k ]; then
+    printf 'scatter-gather: %s\\ntcp-segmentation-offload: %s\\nrx-udp-gro-forwarding: %s\\n' "$TEST_FEATURE_STATE" "$TEST_FEATURE_STATE" "$TEST_FEATURE_STATE"
+else
+    printf '%s\\n' "$*" >> "$TEST_ETHTOOL_CALLS"
+fi
+''')
+        ethtool.chmod(0o755)
+        offloads = base / 'offloads.pl'
+        offloads.write_text('use strict;\n' + boundary + helper.split(boundary, 1)[1] +
+                            '\noptimize_eth_parameters("eth0", "eth1");\n')
+        for state in ('off', 'on'):
+            calls.unlink(missing_ok=True)
+            subprocess.run(['perl', str(offloads)], check=True, capture_output=True,
+                env={**os.environ, 'PATH': str(tools) + ':' + os.environ['PATH'],
+                     'TEST_FEATURE_STATE': state, 'TEST_ETHTOOL_CALLS': str(calls)})
+            actual = calls.read_text().splitlines() if calls.exists() else []
+            expected = [] if state == 'on' else [
+                '-K eth0 scatter-gather on', '-K eth0 rx-udp-gro-forwarding on',
+                '-K eth1 scatter-gather on', '-K eth1 tcp-segmentation-offload on',
+                '-K eth1 rx-udp-gro-forwarding on']
+            assert actual == expected, actual
 print('Complete finalizer passed for both boot modes; real disk/runtime checks remain in CI.')
