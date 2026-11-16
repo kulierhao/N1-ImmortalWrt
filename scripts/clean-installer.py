@@ -30,12 +30,18 @@ fi
 
 # backup old bootloader
 ''')
-    replace('EMMC_DEVPATH="/dev/${EMMC_NAME}"\n', 'EMMC_DEVPATH="/dev/${EMMC_NAME}"\n[[ "$EMMC_DEVPATH" == "${N1_EMMC_DEVICE:?}" ]] || error_msg "目标 eMMC 与确认设备不一致"\n')
+    replace('EMMC_DEVPATH="/dev/${EMMC_NAME}"\n', '''EMMC_DEVPATH="/dev/${EMMC_NAME}"
+[[ "$EMMC_DEVPATH" == "${N1_EMMC_DEVICE:?}" ]] || error_msg "目标 eMMC 与确认设备不一致"
+[[ "$(cat /var/lock/n1-install/target 2>/dev/null)" == "$EMMC_NAME" ]] || error_msg "安装自动挂载保护未启用"
+''')
     # Keep the original partition layout, but never guess by mountpoint names.
     a = source.index('swapoff -a\n')
     b = source.index('# Delete old partition if exists', a)
-    source = source[:a] + '''swapoff -a || error_msg "无法停用交换分区"
+    source = source[:a] + '''n1_unmount_target() {
+local id escaped mount_path
+local -a target_ids
 mapfile -t target_ids < <(lsblk -ln -o MAJ:MIN "/dev/${EMMC_NAME}")
+[[ ${#target_ids[@]} -gt 0 ]] || error_msg "无法读取目标设备分区"
 for id in "${target_ids[@]}"; do
     while IFS= read -r escaped; do
         [[ -n "$escaped" ]] || continue
@@ -48,8 +54,14 @@ for id in "${target_ids[@]}"; do
         error_msg "目标设备仍有挂载点，已停止安装"
     fi
 done
+}
+swapoff -a || error_msg "无法停用交换分区"
+n1_unmount_target
 
 ''' + source[b:]
+    # Partition changes and formatting both generate hotplug events. Check
+    # again before writes, even with the frontend's target mount guard active.
+    replace('echo "Partition complete."\n', 'echo "Partition complete."\nn1_unmount_target\n')
     replace('        rm -rf /boot/\'System Volume Information/\'\n', '')
     replace('        (cd /boot && tar cf - .) | tar xf -\n',
             '        tar -xzpf /.factory/boot.tar.gz || error_msg "出厂启动文件解压失败"\n        sha256sum -c /.factory/boot-files.sha256 >/dev/null || error_msg "启动文件校验失败"\n')
@@ -75,6 +87,8 @@ done
     lines = []
     for line in source.splitlines():
         stripped = line.strip()
+        if stripped.startswith('mkfs.'):
+            lines.append('n1_unmount_target')
         if re.match(r'^(mkfs\.|dd |cp |mv |mkdir |ln |btrfs subvolume create |btrfs subvolume snapshot )', stripped) and 'error_msg' not in line:
             line += ' || error_msg "安装写入步骤失败"'
         if stripped.startswith('cd '):

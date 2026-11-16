@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+# Leave the confirmed installation target to the installer until it exits.
+if [ -r /var/lock/n1-install/target ]; then
+    n1_install_target="$(cat /var/lock/n1-install/target)"
+    case "$n1_install_target" in
+        mmcblk[0-9]*)
+            case "$DEVNAME" in
+                "$n1_install_target"|"${n1_install_target}"p[0-9]*) return 0 ;;
+            esac
+            ;;
+    esac
+    unset n1_install_target
+fi
+
+[ "$ACTION" = add -o "$ACTION" = remove ] && /sbin/block hotplug

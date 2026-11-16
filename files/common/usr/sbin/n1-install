@@ -27,6 +27,10 @@ for path in /sys/block/mmcblk*/device/type; do
     fi
 done
 [ "$count" -eq 1 ] || { echo '无法唯一确定内置 eMMC，已停止安装。' >&2; exit 1; }
+grep -Fq '/var/lock/n1-install/target' /etc/hotplug.d/block/10-mount || {
+    echo '安装自动挂载保护缺失，已停止安装。' >&2
+    exit 1
+}
 [ -s /.factory/rootfs.tar.gz ] && [ -s /.factory/boot.tar.gz ] || {
     echo '出厂安装文件缺失，已停止安装。' >&2; exit 1;
 }
@@ -55,9 +59,20 @@ if ! read -r answer || [ "$answer" != yes ]; then
     exit 1
 fi
 export N1_WRITE_VENDOR_BOOTLOADER="$vendor"
+# The hotplug mount handler must not reclaim partitions after fdisk or mkfs.
+install_lock=/var/lock/n1-install
+mkdir "$install_lock" 2>/dev/null || {
+    echo '已有安装任务或安装锁未清理，请检查后再试。' >&2
+    exit 1
+}
+trap 'rm -f "$install_lock/target"; rmdir "$install_lock"' EXIT
+trap 'exit 1' HUP INT TERM
+printf '%s\n' "${target##*/}" > "$install_lock/target"
 # Force a new boot-area backup for this installation, avoiding a stale USB backup.
 if [ -f /root/BackupOldBootloader.img ]; then
     mv /root/BackupOldBootloader.img "/root/BackupOldBootloader.$(date +%Y%m%d%H%M%S).img"
 fi
 # N1 model ID in the pinned Flippy database.
-exec /bin/bash /usr/sbin/openwrt-install-amlogic no 11 auto btrfs
+status=0
+/bin/bash /usr/sbin/openwrt-install-amlogic no 11 auto btrfs || status=$?
+exit "$status"

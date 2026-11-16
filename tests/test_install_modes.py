@@ -16,6 +16,65 @@ module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
 source = Path(sys.argv[1]).read_text(); sys.argv = [sys.argv[0]]
 
 class FactoryInstall(unittest.TestCase):
+    def test_hotplug_target_guard(self):
+        handler=(project/'files/common/etc/hotplug.d/block/10-mount').read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp); marker=base/'target'; calls=base/'calls'
+            marker.write_text('mmcblk2\n')
+            block=base/'block'
+            block.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\n')
+            block.chmod(0o755)
+            handler=handler.replace('/var/lock/n1-install/target',str(marker)).replace('/sbin/block',str(block))
+            script=base/'10-mount'; script.write_text(handler)
+            for action in ['add','remove']:
+                for device,allowed in [('mmcblk2',False),('mmcblk2p1',False),
+                                       ('mmcblk2p4',False),('sda1',True),('mmcblk1p1',True)]:
+                    calls.unlink(missing_ok=True)
+                    subprocess.run(['sh','-c','. "$1"','hotplug',str(script)],check=True,
+                        env={**os.environ,'ACTION':action,'DEVNAME':device,'TEST_CALLS':str(calls)})
+                    self.assertEqual(calls.exists(),allowed,(action,device))
+            marker.unlink()
+            subprocess.run(['sh','-c','. "$1"','hotplug',str(script)],check=True,
+                env={**os.environ,'ACTION':'add','DEVNAME':'mmcblk2p1','TEST_CALLS':str(calls)})
+            self.assertTrue(calls.exists())
+
+    def test_install_lock_cleanup(self):
+        frontend=(project/'files/common/usr/sbin/n1-install').read_text()
+        a=frontend.index('install_lock=/var/lock/n1-install')
+        b=frontend.index('# Force a new boot-area backup',a)
+        tail=frontend[frontend.index('status=0\n'):]
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp); lock=base/'lock'; backend=base/'backend'
+            backend.write_text('test "$(cat "$TEST_LOCK/target")" = mmcblk2 || exit 90\nexit "$TEST_RESULT"\n')
+            script='set -eu\ntarget=/dev/mmcblk2\n'+frontend[a:b].replace('/var/lock/n1-install',str(lock))+tail.replace('/usr/sbin/openwrt-install-amlogic',str(backend))
+            for status in (0,7):
+                result=subprocess.run(['sh','-c',script],env={**os.environ,
+                    'TEST_LOCK':str(lock),'TEST_RESULT':str(status)})
+                self.assertEqual(result.returncode,status)
+                self.assertFalse(lock.exists())
+
+    def test_unmount_before_destructive_operations(self):
+        cleaned=module.clean(source)
+        self.assertIn('echo "Partition complete."\nn1_unmount_target\n',cleaned)
+        lines=cleaned.splitlines()
+        for i,line in enumerate(lines):
+            if line.strip().startswith('mkfs.'):
+                self.assertEqual(lines[i-1],'n1_unmount_target')
+        a=cleaned.index('n1_unmount_target() {')
+        b=cleaned.index('swapoff -a ||',a)
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp); mounts=base/'mountinfo'; reached=base/'writes'
+            mounts.write_text('1 0 179:1 / /mnt/emmc rw - vfat /dev/mmcblk2p1 rw\n')
+            helper=cleaned[a:b].replace('/proc/self/mountinfo',str(mounts))
+            script='''error_msg() { exit 1; }
+EMMC_NAME=mmcblk2
+lsblk() { echo 179:1; }
+umount() { return 1; }
+'''+helper+'n1_unmount_target\ntouch "'+str(reached)+'"\n'
+            result=subprocess.run(['bash','-c',script])
+            self.assertNotEqual(result.returncode,0)
+            self.assertFalse(reached.exists())
+
     def test_factory_extraction(self):
         cleaned=module.clean(source)
         a=cleaned.index('        echo "正在安装出厂系统文件')
