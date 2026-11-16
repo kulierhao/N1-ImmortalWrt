@@ -29,6 +29,10 @@ for path in [*Path('files').rglob('*.json'), *Path('config').rglob('*.json')]:
 w = yaml.load(Path('.github/workflows/build.yml').read_text(), Loader=yaml.BaseLoader)
 assert set(w['on']) == {'workflow_dispatch'}, 'Only manual builds are allowed'
 assert w['on']['workflow_dispatch']['inputs']['publish']['default'] == 'false'
+assert set(w['on']['workflow_dispatch']['inputs']) == {'publish'}
+assert w['jobs']['build']['env']['TZ'] == 'Asia/Shanghai'
+assert w['jobs']['build']['outputs']['release_tag'] == '${{ steps.upstream.outputs.release_tag }}'
+assert w['jobs']['release']['env']['RELEASE_TAG'] == '${{ needs.build.outputs.release_tag }}'
 assert w['jobs']['release']['needs'] == 'build'
 assert w['jobs']['release']['if'] == "inputs.publish && github.ref == 'refs/heads/main'"
 packages = Path('config/common.packages').read_text() + Path('config/immortalwrt/packages.txt').read_text()

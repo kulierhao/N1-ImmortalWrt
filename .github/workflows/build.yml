@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 name: N1-ImmortalWrt
-run-name: N1-ImmortalWrt · ${{ inputs.publish && inputs.release_tag || 'stable build' }}
+run-name: N1-ImmortalWrt · ${{ inputs.publish && '正式发布' || '固件构建' }}
 
 # Manual builds and releases.
 on:
@@ -11,10 +11,6 @@ on:
         description: 发布正式固件
         type: boolean
         default: false
-      release_tag:
-        description: 发布标签（如 immortalwrt-25.12.2-20261116）
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -29,11 +25,17 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    outputs:
+      release_tag: ${{ steps.upstream.outputs.release_tag }}
     env:
       N1_SYSTEM: immortalwrt
       TZ: Asia/Shanghai
       OPENSSL_CONF: /etc/ssl/openssl.cnf
     steps:
+      - name: 记录构建日期
+        id: build_date
+        run: echo "date=$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
       - name: 检出项目源码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,17 +59,19 @@ jobs:
         id: upstream
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          BUILD_DATE: ${{ steps.build_date.outputs.date }}
         run: |
           python3 scripts/resolve-upstreams.py
           echo "N1_RESOLVED_ENV=$GITHUB_WORKSPACE/.work/resolved.env" >> "$GITHUB_ENV"
           source .work/resolved.env
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "release_tag=immortalwrt-${FIRMWARE_VERSION}-${BUILD_DATE}" >> "$GITHUB_OUTPUT"
           echo "ImmortalWrt $FIRMWARE_VERSION · Flippy $KERNEL_RELEASE · Carbon $CARBON_PACKAGE_VERSION"
 
       - name: 校验发布标签
         if: inputs.publish
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ steps.upstream.outputs.release_tag }}
         run: |
           source scripts/lib.sh
           [[ "$GITHUB_REF" == refs/heads/main ]]
@@ -134,7 +138,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ inputs.release_tag }}
+      RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
     steps:
       - name: 下载构建产物
         run: |
