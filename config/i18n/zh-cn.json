@@ -1,5 +1,11 @@
 {
-  "Maintainer": "维护者",
+  "Firmware maintainer": "固件维护",
+  "Power off": "关机",
+  "Shut down the system on this device": "关闭设备上的系统",
+  "Confirm shutdown": "确认关机",
+  "The network and management page will disconnect. Continue?": "关机后网络和管理页面将断开。确定继续？",
+  "Shutting down…": "正在关机",
+  "Shutdown requested. Wait for the system to stop.": "已请求关机，请等待系统停止。",
   "Pinned version": "版本已固定",
   "Checking firmware…": "正在校验固件…",
   "Confirm upgrade": "确认升级",

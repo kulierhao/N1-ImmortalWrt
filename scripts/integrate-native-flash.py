@@ -191,12 +191,24 @@ def integrate_acl(data):
     assert "exec" in write["ubus"]["file"]
     return data
 
+def integrate_menu(data):
+    reboot = data['admin/system/reboot']
+    if reboot.get('action') != {'type': 'view', 'path': 'system/reboot'}:
+        raise ValueError('Unknown LuCI reboot entry')
+    # Carbon's own menu remains untouched, including after theme updates.
+    reboot['order'] = 96
+    return data
+
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     view = root / "www/luci-static/resources/view/system/flash.js"
     acl = root / "usr/share/rpcd/acl.d/luci-mod-system.json"
+    menu = root / "usr/share/luci/menu.d/luci-mod-system.json"
     new_view = integrate_view(view.read_text())
     new_acl = json.dumps(integrate_acl(json.loads(acl.read_text())),
                          ensure_ascii=False, indent=2) + "\n"
+    new_menu = json.dumps(integrate_menu(json.loads(menu.read_text())),
+                          ensure_ascii=False, indent=2) + "\n"
     view.write_text(new_view)
     acl.write_text(new_acl)
+    menu.write_text(new_menu)

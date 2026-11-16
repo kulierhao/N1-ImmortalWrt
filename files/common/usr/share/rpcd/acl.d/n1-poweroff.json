@@ -1,9 +1,0 @@
-{
-  "n1-poweroff": {
-    "description": "Shut down the N1 system",
-    "write": {
-      "ubus": { "file": [ "exec" ] },
-      "file": { "/sbin/poweroff": [ "exec" ] }
-    }
-  }
-}

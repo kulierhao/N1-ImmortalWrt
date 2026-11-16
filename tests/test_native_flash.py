@@ -97,6 +97,13 @@ assert not any(x.startswith("/sbin/sysupgrade") for x in acl["write"]["file"])
 assert "system" not in acl["write"]["ubus"]
 assert acl["read"]["file"]["/.reserved/openwrt_config.tar.gz"] == ["read"]
 assert acl["read"]["file"]["/etc/amlogic_backup_list.conf"] == ["read"]
+menu = {'admin/system/reboot': {'action': {'type': 'view', 'path': 'system/reboot'},
+                              'order': 90},
+        'admin/system/flash': {'order': 70}}
+ordered = module.integrate_menu(menu)
+shutdown = json.loads((project / 'files/common/usr/share/luci/menu.d/n1-poweroff.json').read_text())
+assert 95 < ordered['admin/system/reboot']['order'] < shutdown['admin/system/n1-poweroff']['order']
+assert ordered['admin/system/flash'] == {'order': 70}
 
 runtime = r'''
 const assert = require('node:assert/strict');

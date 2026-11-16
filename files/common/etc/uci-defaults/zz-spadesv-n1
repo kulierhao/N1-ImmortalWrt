@@ -17,7 +17,9 @@ set network.lan.proto='static'
 set network.lan.ipaddr='192.168.2.2'
 set network.lan.netmask='255.255.255.0'
 set network.lan.gateway='192.168.2.1'
+set network.lan.delegate='0'
 UCI
+uci -q delete network.lan.ip6assign || true
 uci -q delete network.lan.dns || true
 uci add_list network.lan.dns='192.168.2.1'
 # N1 uses eth0 (net.ifnames=0). Establish the bridge explicitly: armsr is generic.
@@ -31,6 +33,7 @@ if [ -z "$bridge" ]; then
 fi
 uci set "network.$bridge.name=br-lan"
 uci set "network.$bridge.type=bridge"
+uci set "network.$bridge.ipv6=0"
 uci -q delete "network.$bridge.ports" || true
 uci add_list "network.$bridge.ports=eth0"
 uci set network.lan.device='br-lan'

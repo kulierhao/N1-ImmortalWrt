@@ -89,6 +89,11 @@ assert "/usr/libexec/n1/backup" in native_flash
 assert "/sbin/sysupgrade" not in native_flash
 menu = json.loads((root / 'usr/share/luci/menu.d/luci-mod-system.json').read_text())
 assert menu['admin/system/flash']['action']['path'] == 'system/flash'
+carbon_menu = json.loads((root / 'usr/share/luci/menu.d/luci-theme-carbon.json').read_text())
+power_menu = json.loads((root / 'usr/share/luci/menu.d/n1-poweroff.json').read_text())
+assert (carbon_menu['admin/system/carbon-update']['order'] <
+        menu['admin/system/reboot']['order'] <
+        power_menu['admin/system/n1-poweroff']['order']), 'Theme/reboot/shutdown order changed'
 for extra in ['usr/share/luci/menu.d/n1-upgrade.json',
               'usr/share/rpcd/acl.d/n1-upgrade.json',
               'www/luci-static/resources/view/system/n1-upgrade.js']:

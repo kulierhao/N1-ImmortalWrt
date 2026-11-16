@@ -1,7 +1,0 @@
-{
-  "project": "spadesv/N1-ImmortalWrt",
-  "maintainer": "SpadesV",
-  "homepage": "https://github.com/spadesv/N1-ImmortalWrt",
-  "board": "phicomm,n1",
-  "config_abi": 1
-}

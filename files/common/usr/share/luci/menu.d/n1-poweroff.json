@@ -1,7 +1,7 @@
 {
   "admin/system/n1-poweroff": {
-    "title": "关机",
-    "order": 95,
+    "title": "Power off",
+    "order": 97,
     "action": { "type": "view", "path": "system/n1-poweroff" },
     "depends": { "acl": [ "n1-poweroff" ] }
   }
