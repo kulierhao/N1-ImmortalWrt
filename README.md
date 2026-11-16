@@ -17,36 +17,40 @@
 | 管理界面 | Argon 3.1.4-r1 |
 | 代理管理 | HomeProxy 26.298.29275~c84adb9 |
 | 代理核心 | sing-box 1.12.25-r1 |
-| 管理地址 | http://192.168.2.2 |
-| 默认用户名 | root |
-| 默认密码 | 无（空密码），首次登录后设置 |
-
-## 🌐 网络环境
-
-按主路由 `192.168.2.1`、N1 旁路由 `192.168.2.2` 预置。主路由负责拨号和 DHCP；需要代理的设备将 IPv4 网关和 DNS 指向 N1。其他网段请先调整地址，避免地址冲突。
-
-仅用于有线旁路由，不集成 Docker 或 AdGuardHome，不预置 PPPoE 拨号、Wi-Fi 接入等功能。HomeProxy 不包含订阅或节点。
-
-默认关闭 DHCPv4 / DHCPv6 / RA / NDP、FullCone 和硬件流量卸载，开启软件流量卸载，保留 DNS、防火墙、IPv4 转发与单网口回程 NAT。
-
-CPU 使用 schedutil，范围 1.0–1.512 GHz。白灯在启动时点亮，启动流程到达 rc.local 后熄灭。
 
 ## 🧩 内置组件
 
-- [HomeProxy](https://github.com/immortalwrt/homeproxy)
-- [Argon](https://github.com/jerrykuku/luci-theme-argon)
-- LuCI 防火墙、软件包管理和 ttyd 网页终端
-- CoreMark、htop、tcpdump、ethtool 及存储维护工具
-- SSH 安装、备份与恢复工具；LuCI 关机入口
+| 用途 | 组件 |
+| --- | --- |
+| 代理管理 | HomeProxy · sing-box |
+| 界面 | Argon · 中文 LuCI |
+| 系统管理 | 防火墙 · 软件包管理 · ttyd 网页终端 |
+| 诊断工具 | CoreMark · htop · tcpdump · ethtool |
+| 安装维护 | eMMC 安装 · 备份与恢复工具 · 关机入口 |
 
-保留 ImmortalWrt 原生 SSH 欢迎界面及 LuCI 温度、频率显示，不集成晶晨宝盒。
+## 🌐 网络环境
+
+适用于有线旁路由环境，主路由负责拨号和 DHCP。
+
+| 设备 | 地址 |
+| --- | --- |
+| 主路由 | `192.168.2.1` |
+| N1 旁路由 | `192.168.2.2` |
+
+需要经过 N1 的设备，将 IPv4 网关和 DNS 设为 `192.168.2.2`。使用其他网段时，请先调整 N1 的网络配置。
+
+## 🔑 登录信息
+
+- 管理页面：http://192.168.2.2
+- 用户名：`root`
+- 默认密码：空，首次登录后设置。
 
 ## 🚀 安装到 eMMC
 
-**安装会重新分区并清除 eMMC 数据，请提前备份。**
+**安装会清除全部 eMMC 数据，包括共享分区，请提前备份。**
 
-1. 下载 Actions 构建产物并解压 ZIP，按 `SHA256SUMS` 校验 `release/` 中的 `.img.gz`。
-2. 将镜像写入 U 盘，从 U 盘启动 N1，完成系统检查。
+1. 下载固件及 `SHA256SUMS`，校验 `.img.gz` 文件。
+2. 将镜像写入 U 盘，从 U 盘启动 N1，确认系统正常。
 3. SSH 登录并执行安装命令：
 
 ```sh
@@ -54,15 +58,15 @@ ssh root@192.168.2.2
 emmc
 ```
 
-4. 核对提示后输入 `yes`。脚本固定选择 N1 和 Btrfs，无需选择机型或共享分区类型，不安装 Docker 或 AdGuardHome。默认保留现有底层引导。
-5. 安装成功后正常关机，断电并移除 U 盘，再上电验证 eMMC 启动。
+4. 核对提示后输入 `yes`，等待安装完成。
+5. 正常关机，断电并移除 U 盘，再上电从 eMMC 启动。
 
 | 命令 | 配置处理 |
 | --- | --- |
 | `emmc` | 迁移 U 盘当前密码与配置 |
 | `emmc --fresh` | 使用出厂配置，root 密码恢复为空 |
 
-`--vendor-bootloader` 会额外写入随附厂商引导，通常无需使用。保留可用启动 U 盘与独立备份。安装会清除全部 eMMC 分区数据，包括共享分区。
+默认保留现有底层引导。请保留可用的启动 U 盘和备份。
 
 不使用 LuCI 通用 sysupgrade 升级此镜像。
 
