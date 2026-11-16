@@ -50,8 +50,8 @@ python3 "$project/tests/test_packages_real.py" "$ib/staging_dir/host/bin/apk"
 
 cp -a "$project/files/common/." "$ib/files/"
 cp -a "$project/files/$N1_SYSTEM/." "$ib/files/"
-mkdir -p "$ib/files/etc/apk/keys"
-cp -a "$work/carbon-keys/$CARBON_KEY" "$ib/files/etc/apk/keys/$CARBON_KEY"
+# The Carbon updater uses the signing key embedded in its own package.
+# Do not globally trust third-party APK signatures on the router.
 mkdir -p "$ib/files/usr/share/n1"
 cp "$project/NOTICE" "$ib/files/usr/share/n1/NOTICE"
 mkdir -p "$ib/files/etc/n1-build"
@@ -66,12 +66,11 @@ sed -i -E \
     -e 's/^CONFIG_TARGET_ROOTFS_(CPIOGZ|EXT4FS|SQUASHFS)=y/# CONFIG_TARGET_ROOTFS_\1 is not set/' \
     -e 's/^CONFIG_TARGET_IMAGES_GZIP=y/# CONFIG_TARGET_IMAGES_GZIP is not set/' "$ib/.config"
 grep -q '^CONFIG_TARGET_ROOTFS_TARGZ=y$' "$ib/.config"
-# Carbon is the only externally version-locked theme. HomeProxy and sing-box
-# are resolved from the selected ImmortalWrt release's signed repositories.
-packages=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$project/config/common.packages" "$project/config/$N1_SYSTEM/packages.txt" |
-    awk -v v="$CARBON_PACKAGE_VERSION" '
-        $0=="luci-theme-carbon" {print $0 "=" v; next}
-        {print}' | tr '\n' ' ')
+# Pin the Carbon artifact for this BUILD only (release SHA256, signature and
+# manifest), not the runtime /etc/apk/world. Carbon's own LuCI updater must
+# be free to replace the package with a newer signed stable APK.
+# HomeProxy and sing-box continue to use this ImmortalWrt release's feeds.
+packages=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$project/config/common.packages" "$project/config/$N1_SYSTEM/packages.txt" | tr '\n' ' ')
 make -C "$ib" image PROFILE=generic PACKAGES="$packages" FILES="$ib/files" 2>&1 | tee "$output/imagebuilder.log"
 
 # Verify resolved package versions before packaging.

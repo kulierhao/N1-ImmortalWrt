@@ -171,7 +171,12 @@ prepare_software() {
     . /usr/libexec/n1/packages.sh
     prepared_root=''
     package_count=0
-    [[ "$1" != keep ]] || n1_prepare_packages / "$image_root" "$stage"
+    if [[ "$1" == keep ]]; then
+        # Preflight before formatting the inactive rootfs. Fail closed if the
+        # current independently updated Carbon is newer than this image.
+        n1_check_carbon_transition / "$image_root"
+        n1_prepare_packages / "$image_root" "$stage"
+    fi
     if [[ -n "$prepared_root" ]]; then
         local bytes capacity
         bytes=$(du -sk "$prepared_root"/{root,etc,bin,sbin,lib,opt,usr,www} | awk '{s+=$1} END {printf "%.0f",s*1024}')

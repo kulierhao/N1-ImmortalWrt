@@ -16,7 +16,7 @@
 
 出厂固件构建检查会拒绝 Docker、AdGuardHome、晶晨宝盒应用、PPP 拨号及旧卸载加速面板等无关组件或残留目录；首次启动脚本禁止创建 Docker 应用目录。只针对已确认的无用组件进行清理，保留 Flippy 内核和 N1 正常运行所需的模块与依赖。
 
-保留官方包签名验证。通用内核模块由配套 Flippy 模块替换，设备端通用 kmods 源禁用。Carbon 版本在每次构建时固定；删除 Argon 包与其专用的软件管理页补丁。
+保留官方包签名验证。通用内核模块由配套 Flippy 模块替换，设备端通用 kmods 源禁用。Carbon 版本、APK 哈希和签名在**构建时**固定，运行时 world 保持无版本约束，允许 Carbon 作者原生 LuCI 一键升级。Carbon 公钥由主题包保存在 `/usr/share/carbon/keys/`，更新器通过 `--keys-dir` 独立验签，不将第三方公钥全局信任到 `/etc/apk/keys`。保留配置的固件升级会拒绝隐式降级已单独更新过的 Carbon；用户可重新构建包含新版 Carbon 的固件。删除 Argon 包与其专用的软件管理页补丁。
 
 LuCI 温度和频率使用原生 rpcd、autocore 和 sysfs。SSH 不加入额外状态横幅。LuCI 概览新增“维护者 / Maintainer”一行，使用原生表格和翻译目录。
 

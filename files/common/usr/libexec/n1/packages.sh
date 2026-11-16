@@ -43,6 +43,31 @@ n1_restore_services() {
     done <"$input"
 }
 
+# With config preservation, never silently downgrade a Carbon theme that the
+# user already updated via its official LuCI page. The bundled version is
+# authoritative for CLEAN installs; KEEP upgrades must be monotonic.
+n1_check_carbon_transition() {
+    local live=$1 image=$2 current next compare
+    [[ -e "$live/usr/share/carbon/version" ]] || return 0
+    [[ ! -L "$live/usr/share/carbon/version" &&
+       -f "$live/usr/share/carbon/version" &&
+       ! -L "$image/usr/share/carbon/version" &&
+       -f "$image/usr/share/carbon/version" ]] ||
+        die '无法验证 Carbon 主题版本，已停止保留配置升级'
+    current=$(cat "$live/usr/share/carbon/version")
+    next=$(cat "$image/usr/share/carbon/version")
+    [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$ &&
+       "$next" =~ ^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$ ]] ||
+        die 'Carbon 主题版本格式不兼容，已停止升级'
+    compare=$(apk version -t "$current" "$next") ||
+        die '无法比较 Carbon 主题版本，已停止升级'
+    case "$compare" in
+        '>') die "当前 Carbon 主题 ($current) 新于固件内置版本 ($next)。请重新构建固件，避免保留配置升级造成主题降级" ;;
+        '='|'<') ;;
+        *) die 'Carbon 主题版本比较结果不正确，已停止升级' ;;
+    esac
+}
+
 n1_prepare_packages() {
     local live=$1 image=$2 work=$3 line name file size free i
     local root=$work/prepared-root

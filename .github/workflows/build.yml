@@ -97,6 +97,7 @@ jobs:
           python3 tests/test_native_flash.py
           python3 tests/test_backup.py
           python3 tests/test_upstream_resolver.py
+          python3 tests/test_carbon_update.py
           node tests/test_upgrade_view.js
 
       - name: 构建 ImmortalWrt 根文件系统

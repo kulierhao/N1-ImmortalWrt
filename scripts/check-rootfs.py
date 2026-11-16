@@ -43,7 +43,6 @@ required = [
     'www/luci-static/resources/view/system/carbon-update.js',
     'usr/libexec/rpcd/luci.carbon_update',
     'usr/share/carbon/version', 'usr/share/carbon/keys/carbon-apk.pem',
-    'etc/apk/keys/carbon-apk.pem',
     'lib/upgrade/keep.d/luci-theme-carbon',
     'usr/bin/ttyd', 'usr/share/luci/menu.d/luci-app-ttyd.json',
     'www/luci-static/resources/view/ttyd/term.js', 'bin/coremark', 'etc/coremark.sh',
@@ -142,12 +141,19 @@ assert any(target_file(root / folder / 'libz.so.1') for folder in ('lib', 'usr/l
     'zlib required by bundled module tools'
 world = (root / 'etc/apk/world').read_text().splitlines()
 carbon_version = settings['CARBON_PACKAGE_VERSION']
-assert 'luci-theme-carbon=' + carbon_version in world
+assert world.count('luci-theme-carbon') == 1, 'Carbon must be unpinned so LuCI one-click update works'
+assert not any(line.startswith('luci-theme-carbon=') for line in world)
 assert not any(line.startswith(('luci-theme-argon', 'luci-app-argon-config',
                                 'luci-i18n-argon-config-zh-cn')) for line in world)
 assert (root / 'usr/share/carbon/version').read_text().strip() == carbon_version
-for key_path in ('usr/share/carbon/keys/carbon-apk.pem', 'etc/apk/keys/carbon-apk.pem'):
-    assert hashlib.sha256((root / key_path).read_bytes()).hexdigest() == settings['CARBON_KEY_SHA256']
+key_path = root / 'usr/share/carbon/keys/carbon-apk.pem'
+assert hashlib.sha256(key_path.read_bytes()).hexdigest() == settings['CARBON_KEY_SHA256']
+assert not (root / 'etc/apk/keys/carbon-apk.pem').exists(), 'Carbon does not need global APK trust'
+updater = (root / 'usr/libexec/rpcd/luci.carbon_update').read_text()
+for guard in ('--keys-dir "$key_dir"', '--repositories-file /dev/null',
+              '--no-network verify', '--no-network add'):
+    assert guard in updater, f'Carbon upstream updater contract changed: {guard}'
+assert 'apk --keys-dir "$key_dir" --repositories-file /dev/null --no-network add "$package"' in updater
 assert "set luci.main.mediaurlbase='/luci-static/carbon'" in preset
 assert 'hostname:string:ImmortalWrt'  in (root / 'etc/init.d/system').read_text()
 # IRQ helper still needs Perl; do not remove dependencies merely because SSH is simplified.
