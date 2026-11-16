@@ -50,6 +50,7 @@ required = [
     'etc/n1-build/apk-keys.sha256',
     'usr/share/luci/menu.d/n1-upgrade.json', 'usr/share/rpcd/acl.d/n1-upgrade.json',
     'www/luci-static/resources/view/system/n1-upgrade.js',
+    'www/luci-static/resources/view/system/flash.js',
 ]
 for name in required:
     assert (root / name).is_file(), f'Missing: {name}'
@@ -59,6 +60,13 @@ assert identity['maintainer'] == 'SpadesV' and identity['config_abi'] == 1
 for name in ['usr/share/luci/menu.d/luci-app-amlogic.json',
              'usr/sbin/openwrt-update-amlogic', 'usr/sbin/openwrt-ddbr', 'usr/sbin/pppd']:
     assert not (root / name).exists(), f'Unexpected: {name}'
+# Stock Backup / Flash Firmware remains for configuration backup and restore;
+# generic sysupgrade is never an appropriate N1 dual-rootfs upgrade path.
+native_flash = (root / 'www/luci-static/resources/view/system/flash.js').read_text()
+assert "form.Button, 'sysupgrade'" not in native_flash
+assert "'Flash new firmware image'" not in native_flash
+for marker in ("handleBackup", "handleRestore", "handleBackupSave"):
+    assert marker in native_flash, f'Missing stock LuCI backup feature: {marker}'
 assert {'nf_flow_table_inet', 'nft_flow_offload'} <= set(
     (root / 'etc/modules.d/nft-offload').read_text().split())
 preset = (root / 'etc/uci-defaults/zz-spadesv-n1').read_text()
