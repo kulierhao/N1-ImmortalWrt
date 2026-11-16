@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   build:
+    name: 固件构建
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -31,12 +32,12 @@ jobs:
       TZ: Asia/Shanghai
       OPENSSL_CONF: /etc/ssl/openssl.cnf
     steps:
-      - name: 检出项目
+      - name: 检出项目源码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: 检查发布版本
+      - name: 校验发布标签
         if: inputs.publish
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -46,14 +47,14 @@ jobs:
           [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
           [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
 
-      - name: 检查配置与源码
+      - name: 检查源码与构建配置
         id: config
         run: |
           bash scripts/check-source.sh
           source scripts/lib.sh
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
 
-      - name: 准备构建环境
+      - name: 安装构建依赖
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential btrfs-progs dosfstools parted \
@@ -62,7 +63,7 @@ jobs:
             openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
             xsltproc bzip2 xz-utils p7zip-full u-boot-tools
 
-      - name: 检出固定版本的成熟打包工具
+      - name: 检出指定版本的打包工具
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: unifreq/openwrt_packit
@@ -70,7 +71,7 @@ jobs:
           path: .work/flippy
           persist-credentials: false
 
-      - name: 检查安装模式与引导默认行为
+      - name: 测试安装与系统适配脚本
         run: |
           python3 tests/test_install_modes.py .work/flippy/files/openwrt-install-amlogic
           python3 tests/test_finalize.py .work/flippy
@@ -79,10 +80,10 @@ jobs:
       - name: 构建 ImmortalWrt 根文件系统
         run: bash scripts/build-rootfs.sh
 
-      - name: 使用 Flippy 配套内核打包并审计 N1 镜像
+      - name: 打包并校验 N1 固件镜像
         run: bash scripts/package-n1.sh .work/flippy
 
-      - name: 保存固件与构建记录
+      - name: 上传固件与构建记录
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -100,6 +101,7 @@ jobs:
           compression-level: 0
 
   release:
+    name: 固件发布
     needs: build
     if: inputs.publish && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -111,10 +113,10 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
-      - name: 下载固件
+      - name: 下载构建产物
         run: gh run download "$GITHUB_RUN_ID" --name "n1-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --dir firmware
 
-      - name: 校验固件
+      - name: 校验固件完整性
         run: |
           set -euo pipefail
           cd firmware/release
@@ -125,13 +127,13 @@ jobs:
           [[ ${#images[@]} -eq 1 ]]
           test -s "${images[0]}"
 
-      - name: 发布固件
+      - name: 发布正式固件
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
           # Refuse an existing tag, including an interrupted earlier release.
           if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" > tag.json 2> tag-error.txt; then
-            echo 'Version tag already exists.' >&2
+            echo '发布标签已存在，已停止发布。' >&2
             exit 1
           fi
           grep -q 'HTTP 404' tag-error.txt
