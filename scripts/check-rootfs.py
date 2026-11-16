@@ -56,9 +56,22 @@ for name in required:
 identity = json.loads((root / 'etc/n1-build/identity.json').read_text())
 assert identity['project'] == 'spadesv/N1-ImmortalWrt'
 assert identity['maintainer'] == 'SpadesV' and identity['config_abi'] == 1
-for name in ['usr/share/luci/menu.d/luci-app-amlogic.json',
-             'usr/sbin/openwrt-update-amlogic', 'usr/sbin/openwrt-ddbr', 'usr/sbin/pppd']:
-    assert not (root / name).exists(), f'Unexpected: {name}'
+# This is a dedicated single-NIC bypass-router image. Reject optional
+# application residues rather than silently shipping or starting them.
+for name in [
+    'usr/share/luci/menu.d/luci-app-amlogic.json',
+    'usr/sbin/openwrt-update-amlogic', 'usr/sbin/openwrt-ddbr',
+    'usr/sbin/pppd',
+    'etc/docker', 'etc/config/dockerd', 'etc/init.d/dockerd',
+    'usr/bin/docker', 'usr/bin/dockerd',
+    'etc/AdGuardHome.yaml', 'opt/AdGuardHome',
+    'etc/config/turboacc',
+]:
+    assert not (root / name).exists(), f'Unexpected optional component: {name}'
+first_run = root / 'etc/first_run.sh'
+if first_run.is_file():
+    assert 'docker' not in first_run.read_text(errors='replace').lower()
+    assert 'adguard' not in first_run.read_text(errors='replace').lower()
 # One stock LuCI menu; all three actions use the N1 maintenance backend.
 native_flash = (root / 'www/luci-static/resources/view/system/flash.js').read_text()
 assert "L.bind(n1Upgrade.handleUpload, n1Upgrade)" in native_flash
