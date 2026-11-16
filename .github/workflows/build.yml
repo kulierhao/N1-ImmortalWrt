@@ -165,7 +165,6 @@ jobs:
             printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
             printf 'Argon %s · HomeProxy %s · sing-box %s\n\n' "$ARGON_VERSION" "$PROXY_APP_VERSION" "$PROXY_CORE_VERSION"
             printf '默认地址：`192.168.2.2` · 用户：`root` · 密码：空\n\n'
-            printf '`.img.gz`：U 盘镜像 · `upgrade.tar`：LuCI 升级包\n\n'
             printf '[安装说明](https://github.com/%s#-安装到-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
           } > release-notes.md
           if [ "$resume" = false ]; then
