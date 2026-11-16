@@ -15,7 +15,15 @@ assert 'CARBON_APK_SHA256' in builder
 assert 'CARBON_KEY_SHA256' in builder
 assert '--keys-dir "$work/carbon-keys" verify' in builder
 assert 'ib/files/etc/apk/keys/$CARBON_KEY' not in builder
-assert "world.count('luci-theme-carbon') == 1" in audit
+assert "re.fullmatch(r'luci-theme-carbon><Q1" in audit
+# Local APK installs naturally record a Q1 checksum constraint. It is not a
+# version= pin; the author updater can replace it by adding a newer local APK.
+import re
+valid_carbon = re.compile(r'luci-theme-carbon><Q1[A-Za-z0-9+/]+={0,2}\Z')
+assert valid_carbon.fullmatch('luci-theme-carbon><Q15K7qxkWxlMQOjeGtRK4sKcAvbWE=')
+assert not valid_carbon.fullmatch('luci-theme-carbon=1.1.6-r1')
+assert not valid_carbon.fullmatch('luci-theme-carbon><Q1not-valid!')
+assert 'luci-theme-carbon' != 'luci-theme-carbon=1.1.6-r1'
 assert "root / 'etc/apk/keys/carbon-apk.pem'" in audit
 
 with tempfile.TemporaryDirectory() as tmp:

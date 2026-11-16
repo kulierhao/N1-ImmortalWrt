@@ -141,8 +141,14 @@ assert any(target_file(root / folder / 'libz.so.1') for folder in ('lib', 'usr/l
     'zlib required by bundled module tools'
 world = (root / 'etc/apk/world').read_text().splitlines()
 carbon_version = settings['CARBON_PACKAGE_VERSION']
-assert world.count('luci-theme-carbon') == 1, 'Carbon must be unpinned so LuCI one-click update works'
-assert not any(line.startswith('luci-theme-carbon=') for line in world)
+# APK can store a locally installed, signed APK as a checksum world constraint
+# (name><Q1...). That is not a version pin: Carbon's original updater uses
+# "apk add <new-local-apk>", which replaces the checksum constraint.
+carbon_world = [line for line in world if line.startswith('luci-theme-carbon')]
+assert len(carbon_world) == 1, 'Carbon must have exactly one world requirement'
+assert (carbon_world[0] == 'luci-theme-carbon' or
+        re.fullmatch(r'luci-theme-carbon><Q1[A-Za-z0-9+/]+={0,2}', carbon_world[0])), \
+    'Unexpected Carbon world constraint (version pin or invalid checksum)'
 assert not any(line.startswith(('luci-theme-argon', 'luci-app-argon-config',
                                 'luci-i18n-argon-config-zh-cn')) for line in world)
 assert (root / 'usr/share/carbon/version').read_text().strip() == carbon_version
