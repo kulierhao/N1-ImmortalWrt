@@ -37,6 +37,8 @@ s = s.replace('    losetup -D', '    : # N1: never detach unrelated loop devices
 a = s.index('function detach_loopdev() {')
 b = s.index('function create_image()', a)
 s = s[:a] + '''function detach_loopdev() {
+    # Leave the mounted rootfs before trying to unmount it on an error path.
+    cd "$WORK_DIR" || exit 1
     for mp in "${TGT_BOOT:-}" "${TGT_ROOT:-}"; do
         if [ -n "$mp" ] && mountpoint -q "$mp"; then
             umount "$mp" || exit 1

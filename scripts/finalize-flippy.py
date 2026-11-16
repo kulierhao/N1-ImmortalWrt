@@ -43,12 +43,15 @@ subprocess.run([sys.executable, str(project / 'scripts/clean-installer.py'),
 subprocess.run([sys.executable, str(project / 'scripts/clean-updater.py'),
                 str(root / 'usr/sbin/openwrt-update-amlogic')], check=True)
 
+# Use the same image-header decision as upstream, not a kernel-version guess.
+boot_header = (boot / 'zImage').read_bytes()[8:12]
+k510 = 0 if boot_header == bytes.fromhex('00000801') else 1
 # All four packages are pinned together; the device has a single N1 model entry.
 model = '11:Phicomm N1:s905d:meson-gxl-s905d-phicomm-n1.dtb:u-boot-n1.bin:NA:/lib/u-boot/u-boot-2015-phicomm-n1.bin:4C,2GB,1Gb\n'
 (root / 'etc/model_database.txt').write_text(model)
 (root / 'etc/flippy-openwrt-release').write_text(
     "PLATFORM='amlogic'\nSOC='s905d'\nBOARD='n1'\n"
-    "KERNEL_VERSION='6.12.117-flippy-95+o'\nK510='1'\nKERNEL_TAGS='flippy'\n"
+    f"KERNEL_VERSION='6.12.117-flippy-95+o'\nK510='{k510}'\nKERNEL_TAGS='flippy'\n"
     "KERNEL_BRANCHES='mainline:all:>=:5.4'\nUBOOT_OVERLOAD='u-boot-n1.bin'\n")
 assert uuid in (root / 'etc/fstab').read_text()
 assert uuid in (boot / 'uEnv.txt').read_text()
@@ -56,7 +59,10 @@ assert uuid in (boot / 'uEnv.txt').read_text()
 for f in boot.glob('u-boot-*.bin'):
     if f.name != 'u-boot-n1.bin':
         f.unlink()
-assert (boot / 'u-boot.ext').read_bytes() == (boot / 'u-boot-n1.bin').read_bytes()
+if k510 == 1:
+    assert (boot / 'u-boot.ext').read_bytes() == (boot / 'u-boot-n1.bin').read_bytes()
+else:
+    assert not (boot / 'u-boot.ext').exists(), 'Unexpected overload for direct-boot image'
 assert hashlib.sha256((boot / 'u-boot-n1.bin').read_bytes()).hexdigest() == '5094d8144688c5fc20424497afb11b04187c9efdf8adf95cd2a9fbbd951b8cfc'
 assert hashlib.sha256((root / 'lib/u-boot/u-boot-2015-phicomm-n1.bin').read_bytes()).hexdigest() == 'e8a5d40e7bf76e3f5fcbdfc7f6e65ff1a57b302bcf174a116a2cb9322d88bef9'
 
