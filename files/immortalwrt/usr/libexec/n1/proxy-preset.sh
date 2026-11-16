@@ -8,7 +8,7 @@ set homeproxy.config.proxy_mode='redirect_tproxy'
 set homeproxy.config.main_node='nil'
 set homeproxy.config.main_udp_node='same'
 set homeproxy.config.dns_server='8.8.8.8'
-set homeproxy.config.china_dns_server='192.168.2.1'
+set homeproxy.config.china_dns_server='223.5.5.5'
 set homeproxy.config.ipv6_support='0'
 set homeproxy.control.lan_proxy_mode='except_listed'
 UCI
