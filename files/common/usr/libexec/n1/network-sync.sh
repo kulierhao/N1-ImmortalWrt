@@ -1,7 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 # Keep the managed return-path rule aligned with LAN's active IPv4 addresses.
 set -eu
+mkdir -p /var/lock
+exec 9>/var/lock/n1-network.lock
+flock -x 9
 . /lib/functions/network.sh
 rule=firewall.n1_bypass_snat
 subnets=''
@@ -31,7 +35,8 @@ else
 fi
 # Never restore factory IP, gateway, DNS or user-selected offloading settings.
 if [ -n "$device" ]; then
-    sysctl -w "net.ipv4.conf.$device.send_redirects=0" >/dev/null
+    sysctl -w "net.ipv4.conf.$device.send_redirects=0" >/dev/null 2>&1 ||
+        logger -t n1-network "Interface no longer available: $device"
 fi
 after="$(uci -q show "$rule" || true)"
 if [ "$before" != "$after" ]; then

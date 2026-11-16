@@ -1,5 +1,6 @@
 #!/bin/sh /etc/rc.common
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 # Apply a fixed policy, not a fixed clock. Kernel thermal protection stays active.
 START=18
 STOP=89

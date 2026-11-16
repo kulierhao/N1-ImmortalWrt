@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 set -Eeuo pipefail
 export LC_ALL=C
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -27,16 +28,12 @@ mkdir -p "$ib/tmp" "$ib/files" "$ib/packages"
 export OPENSSL_CONF="$work/openssl-host.cnf"
 printf '%s\n' '# Minimal config for bundled ImageBuilder host crypto tools.' > "$OPENSSL_CONF"
 
-# ImageBuilder remains the package/dependency authority. No fabricated kmods,
-# dependency stripping, force-depends, or signature-check bypass is added here.
-# Use the official author's pinned APK v3 release, not the older feed package.
-# Argon 3.x includes its settings page; no legacy config plugin is downloaded.
+# Argon 3.x includes its settings page. Use the author's pinned APK release.
 argon="https://github.com/jerrykuku/luci-theme-argon/releases/download/v$ARGON_VERSION"
 fetch "$argon/$ARGON_THEME" "$ib/packages/$ARGON_THEME"
 verify "$ARGON_THEME_SHA256" "$ib/packages/$ARGON_THEME"
 fetch "$argon/$ARGON_ZH" "$ib/packages/$ARGON_ZH"
 verify "$ARGON_ZH_SHA256" "$ib/packages/$ARGON_ZH"
-
 
 make -C "$ib" _check_keys package_index
 [[ -s "$ib/keys/local-private-key.pem" && -s "$ib/keys/local-public-key.pem" && -s "$ib/packages/packages.adb" ]] || {
@@ -46,6 +43,8 @@ make -C "$ib" _check_keys package_index
 
 cp -a "$project/files/common/." "$ib/files/"
 cp -a "$project/files/$N1_SYSTEM/." "$ib/files/"
+mkdir -p "$ib/files/usr/share/n1"
+cp "$project/NOTICE" "$ib/files/usr/share/n1/NOTICE"
 mkdir -p "$ib/files/etc/n1-build"
 cat "$project/config/common.env" "$project/config/$N1_SYSTEM/build.env" > "$ib/files/etc/n1-build/build.env"
 printf 'N1_SYSTEM=%s\n' "$N1_SYSTEM" >> "$ib/files/etc/n1-build/build.env"
@@ -61,7 +60,7 @@ grep -q '^CONFIG_TARGET_ROOTFS_TARGZ=y$' "$ib/.config"
 packages=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$project/config/common.packages" "$project/config/$N1_SYSTEM/packages.txt" | tr '\n' ' ')
 make -C "$ib" image PROFILE=generic PACKAGES="$packages" FILES="$ib/files" 2>&1 | tee "$output/imagebuilder.log"
 
-# Check resolved versions before packaging a candidate image.
+# Verify resolved package versions before packaging.
 manifest_dir="$ib/bin/targets/armsr/armv8"
 mapfile -t manifests < <(find "$manifest_dir" -maxdepth 1 -type f -name '*.manifest' | sort)
 [[ ${#manifests[@]} -eq 1 ]] || {

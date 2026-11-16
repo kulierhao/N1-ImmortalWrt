@@ -1,5 +1,7 @@
 #!/bin/sh
-# Read-only support output. Never print subscriptions, node credentials or keys.
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+# Read-only diagnostics; omit subscriptions, credentials and keys.
 printf '\n== System ==\n'
 cat /etc/openwrt_release
 uname -r
@@ -16,21 +18,14 @@ printf '\n== DHCP advertisements ==\n'
 uci -q show dhcp.lan
 printf '\n== Proxy mode (no secrets) ==\n'
 . /etc/n1-build/build.env
-if [ "$PROXY_SERVICE" = homeproxy ]; then
-    for key in routing_mode routing_port proxy_mode ipv6_support main_node; do
-        printf '%s=' "$key"
-        value="$(uci -q get "homeproxy.config.$key")"
-        printf '%s\n' "${value:-(empty)}"
-    done
-else
-    for option in config.enabled config.core_only proxy.tcp_mode proxy.udp_mode proxy.ipv6_proxy; do
-        printf '%s=' "$option"
-        uci -q get "nikki.$option" || true
-    done
-fi
+for key in routing_mode routing_port proxy_mode ipv6_support; do
+    printf '%s=' "$key"
+    value="$(uci -q get "homeproxy.config.$key")"
+    printf '%s\n' "${value:-(empty)}"
+done
 printf '\n== Service and package versions ==\n'
 /etc/init.d/"$PROXY_SERVICE" status
-apk list --installed 2>/dev/null | grep -E '^(sing-box|mihomo-meta|nikki|luci-app-nikki|luci-app-homeproxy|luci-i18n-homeproxy-zh-cn|luci-app-amlogic)[ -]'
+apk list --installed 2>/dev/null | grep -E '^(sing-box|luci-app-homeproxy|luci-i18n-homeproxy-zh-cn)[ -]'
 printf '\n== Firewall validation ==\n'
 fw4 check
 printf '\n== Kernel facilities ==\n'

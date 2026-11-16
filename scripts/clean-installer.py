@@ -16,7 +16,7 @@ def clean(source):
     source = source[:a] + source[b:]
     replace('        ln -sf ../init.d/dockerd S99dockerd\n', '')
     replace('mkdir -p /mnt/${EMMC_NAME}p4/docker /mnt/${EMMC_NAME}p4/AdGuardHome/data\n', '')
-    replace('#!/bin/bash\n', '#!/bin/bash\nset -o pipefail\n')
+    replace('#!/bin/bash\n', '#!/bin/bash\n# SPDX-FileCopyrightText: 2026 SpadesV (N1 adaptations)\nset -o pipefail\n')
     # Direct calls cannot bypass confirmation and factory checks in the frontend.
     anchor = '# Encountered a serious error, abort the script execution\n'
     replace(anchor, '''if [[ "${N1_FACTORY_INSTALL:-}" != 1 ]]; then
@@ -97,6 +97,8 @@ done
         umount -f /mnt/${EMMC_NAME}p1''')
     replace('        sync || error_msg "写入同步失败"\n\n        cd / || error_msg "无法进入目标目录"\n        umount -f /mnt/${EMMC_NAME}p2',
             '''        btrfs property get -ts .snapshots/etc-000 ro | grep -qx 'ro=true' || error_msg "初始快照核验失败"
+        sync || error_msg "根分区同步失败"
+        btrfs device stats -c . || error_msg "根分区存在文件系统错误"
         grep -Fq "${ROOTFS1_UUID}" etc/fstab || error_msg "根分区 UUID 核验失败"
         sync || error_msg "写入同步失败"
 
@@ -105,8 +107,8 @@ done
     # Check all target filesystems and leave no target mounted on success.
     replace('echo "Successful installed, please unplug the USB, re-insert the power supply to start the openwrt."',
             '''awk -v device="/dev/${EMMC_NAME}p4" -v target="/mnt/${EMMC_NAME}p4" '$1 == device && $2 == target && $3 == "btrfs" { found=1 } END { exit !found }' /proc/mounts || error_msg "共享分区挂载核验失败"
-btrfs device stats /mnt/${EMMC_NAME}p4 >/dev/null || error_msg "共享分区核验失败"
 sync || error_msg "最终写入同步失败"
+btrfs device stats -c /mnt/${EMMC_NAME}p4 || error_msg "共享分区存在文件系统错误"
 umount /mnt/${EMMC_NAME}p4 || error_msg "共享分区卸载失败"
 echo "安装完成。请正常关机，断电并移除 U 盘后，再重新上电。"''')
     source = source.replace('        umount -f /mnt/${EMMC_NAME}p1\n', '        umount /mnt/${EMMC_NAME}p1 || error_msg "启动分区卸载失败"\n')

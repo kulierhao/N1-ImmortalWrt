@@ -1,8 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 # N1 dual-rootfs layout follows unifreq/openwrt_packit. Never writes bootloader.
 set -Eeuo pipefail
 umask 077
+image_loop=''
+image_root=''
+image_boot=''
+root_mounted=0
 die() { echo "$*" >&2; exit 1; }
 layout() {
     [[ $(id -u) == 0 ]] || die '需要 root 权限'
@@ -34,51 +39,113 @@ layout() {
     stage=$shared/.n1-upgrade
     [[ ! -L "$stage" ]] || die '升级目录不能是符号链接'
     mkdir -p "$stage"; chmod 700 "$stage"
-    upload=$stage/firmware.tar
+    upload=$stage/firmware.img.gz
 }
-metadata() { jsonfilter -i "$stage/check/metadata.json" -e "@.$1"; }
-inspect() {
-    local expected=$1 name
-    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die '请填写发布页中的完整 SHA256'
-    [[ -f "$upload" && ! -L "$upload" ]] || die '请先上传升级包'
-    [[ $(sha256sum "$upload" | awk '{print $1}') == "$expected" ]] || die '升级包 SHA256 不匹配'
-    # The outer container may contain only these seven regular files, once each.
-    [[ $(tar -tf "$upload" | LC_ALL=C sort) == $'SHA256SUMS\nboot-files.sha256\nboot-mode\nboot.tar.gz\nmetadata.json\nrootfs.tar.gz\nsystem-files.sha256' ]] || die '升级包结构不正确'
-    [[ $(tar -tvf "$upload" | awk 'substr($1,1,1)!="-" {n++} END {print n+0}') == 0 ]] || die '升级包含有不允许的链接或设备'
-    local need free
-    need=$(du -k "$upload" | awk '{print $1}')
-    free=$(df -Pk "$stage" | awk 'NR==2 {print $4}')
-    [[ $free -gt $((need+262144)) ]] || die '共享分区空间不足，请先清理文件'
-    rm -rf "$stage/check"; mkdir "$stage/check"
-    tar -xf "$upload" -C "$stage/check" --no-same-owner
-    [[ $(wc -l <"$stage/check/SHA256SUMS") == 6 ]] || die '校验清单不正确'
-    [[ $(awk '{print $2}' "$stage/check/SHA256SUMS" | LC_ALL=C sort) == $'boot-files.sha256\nboot-mode\nboot.tar.gz\nmetadata.json\nrootfs.tar.gz\nsystem-files.sha256' ]] || die '校验清单路径不正确'
-    (cd "$stage/check"; sha256sum -c SHA256SUMS >&2) || die '升级包内部校验失败'
-    [[ $(metadata format) == 1 && $(metadata project) == spadesv/N1-ImmortalWrt && $(metadata board) == phicomm,n1 ]] || die '不是本项目的 N1 升级包'
-    [[ $(metadata config_abi) == 1 ]] || die '配置格式不兼容，请使用 U 盘安装'
-    [[ $(metadata commit) =~ ^[0-9a-f]{40}$ && $(metadata version) =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die '版本信息不正确'
-    [[ $(cat "$stage/check/boot-mode") =~ ^[01]$ ]] || die '引导模式不正确'
-    gzip -t "$stage/check/rootfs.tar.gz" "$stage/check/boot.tar.gz" || die '系统压缩包损坏'
-    # Refuse traversal before extracting either payload. Symlinks inside the
-    # trusted release payload are required by OpenWrt; release SHA is mandatory.
+unmount_loop_auto() {
+    local id escaped path
+    local -a ids
+    mapfile -t ids < <(lsblk -ln -o MAJ:MIN "$image_loop")
+    [[ ${#ids[@]} -gt 0 ]] || return 1
+    for id in "${ids[@]}"; do
+        while IFS= read -r escaped; do
+            printf -v path '%b' "$escaped"
+            umount "$path" || return 1
+        done < <(awk -v id="$id" '$3==id {print length($5),$5}' /proc/self/mountinfo | sort -rn | cut -d ' ' -f2-)
+    done
+}
+
+close_image() {
+    if [[ -n "$image_boot" ]]; then
+        umount "$image_boot" || return 1
+        image_boot=''
+    fi
+    if [[ -n "$image_root" ]]; then
+        umount "$image_root" || return 1
+        image_root=''
+    fi
+    if [[ -n "$image_loop" ]]; then
+        unmount_loop_auto || return 1
+        losetup -d "$image_loop" || return 1
+        image_loop=''
+    fi
+}
+
+open_image() {
+    local bytes size free attempt
+    size=$(stat -c %s "$upload")
+    [[ $size -gt 18 ]] || die '固件文件不完整'
+    # The generated N1 image is below 2 GiB. ISIZE plus RLIMIT_FSIZE bounds
+    # decompression; neither a corrupt file nor a gzip bomb can fill p4.
+    bytes=$(od -An -tu4 -j "$((size-4))" -N4 "$upload" | tr -d ' ')
+    [[ "$bytes" =~ ^[0-9]+$ && $bytes -ge 536870912 && $bytes -le 2147483648 ]] || die '固件镜像大小不受支持'
+    rm -f "$stage/image.img"
+    sync
+    free=$(df -Pk "$stage" | awk 'NR==2 {printf "%.0f",$4*1024}')
+    [[ $free -gt $((bytes+268435456)) ]] || die '共享分区空间不足，请先清理文件'
+    (ulimit -c 0; ulimit -f "$((bytes/1024+1))"; gzip -dc "$upload" >"$stage/image.img") || die '固件解压或完整性检查失败'
+    [[ $(stat -c %s "$stage/image.img") == "$bytes" ]] || die '固件解压大小不匹配'
+    image_loop=$(losetup --read-only --partscan --find --show "$stage/image.img")
+    [[ "$image_loop" =~ ^/dev/loop[0-9]+$ ]] || die '无法创建只读镜像设备'
+    for attempt in 1 2 3 4 5; do
+        [[ ! -b ${image_loop}p2 ]] || break
+        sleep 1
+    done
+    # block-mount may have claimed the new loop partitions.
+    unmount_loop_auto || die '镜像分区无法卸载'
+    mkdir -p "$stage/image-root" "$stage/image-boot"
+    mount -t vfat -o ro,nodev,nosuid,noexec "${image_loop}p1" "$stage/image-boot"
+    image_boot=$stage/image-boot
+    mount -t btrfs -o ro,rescue=nologreplay,nodev,nosuid,noexec,subvolid=5 "${image_loop}p2" "$stage/image-root"
+    image_root=$stage/image-root
+    payload=$image_root/.factory
+}
+
+validate_payload() {
+    local name rootbytes bootbytes targetbytes bootfree free
+    local identity=$image_root/etc/n1-build/identity.json
+    [[ -f "$identity" && ! -L "$identity" ]] || die '固件缺少项目来源信息'
+    [[ $(jsonfilter -i "$identity" -e '@.project') == spadesv/N1-ImmortalWrt &&
+       $(jsonfilter -i "$identity" -e '@.board') == phicomm,n1 ]] || die '不是本项目的 N1 固件'
+    [[ $(jsonfilter -i "$identity" -e '@.config_abi') == 1 &&
+       $(cat "$image_root/etc/n1-build/upgrade-abi") == 1 ]] || die '配置格式不兼容，请使用 U 盘安装'
+    version=$(sed -n "s/^DISTRIB_RELEASE='\([0-9.]*\)'$/\1/p" "$image_root/etc/openwrt_release")
+    commit=$(cat "$image_root/etc/n1-build/source-commit")
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || die '固件版本信息不正确'
+    [[ -d "$payload" && ! -L "$payload" ]] || die '固件缺少出厂系统文件'
+    [[ $(wc -l <"$payload/SHA256SUMS") == 5 &&
+       $(awk '{print $2}' "$payload/SHA256SUMS" | LC_ALL=C sort) == $'boot-files.sha256\nboot-mode\nboot.tar.gz\nrootfs.tar.gz\nsystem-files.sha256' ]] || die '出厂文件校验清单不正确'
+    for name in SHA256SUMS boot-files.sha256 boot-mode boot.tar.gz rootfs.tar.gz system-files.sha256; do
+        [[ -f "$payload/$name" && ! -L "$payload/$name" ]] || die '出厂文件不完整'
+    done
+    (cd "$payload"; sha256sum -c SHA256SUMS >&2) || die '出厂文件校验失败'
+    [[ $(cat "$payload/boot-mode") =~ ^[01]$ ]] || die '引导模式不正确'
     for name in rootfs boot; do
-        tar -tzf "$stage/check/$name.tar.gz" >"$stage/$name.list"
+        tar -tzf "$payload/$name.tar.gz" >"$stage/$name.list"
         ! grep -Eq '(^/|(^|/)\.\.(/|$))' "$stage/$name.list" || die '系统包路径不安全'
     done
-    [[ $(tar -xOzf "$stage/check/rootfs.tar.gz" etc/n1-build/upgrade-abi) == 1 ]] || die '系统包的配置格式不匹配'
-    [[ $(tar -xOzf "$stage/check/rootfs.tar.gz" etc/n1-build/source-commit) == "$(metadata commit)" ]] || die '系统包的来源版本不匹配'
+    [[ $(tar -xOzf "$payload/rootfs.tar.gz" etc/n1-build/upgrade-abi) == 1 ]] || die '系统包的配置格式不匹配'
+    [[ $(tar -xOzf "$payload/rootfs.tar.gz" etc/n1-build/source-commit) == "$commit" ]] || die '系统包的来源版本不匹配'
     for name in zImage uInitrd dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb boot-emmc.ini boot-emmc.cmd boot-emmc.scr uEnv.txt; do
         grep -Fxq "./$name" "$stage/boot.list" || die "缺少启动文件：$name"
     done
-    local rootbytes bootbytes targetbytes bootfree
-    rootbytes=$(tar -tvzf "$stage/check/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
-    bootbytes=$(tar -tvzf "$stage/check/boot.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+    rootbytes=$(tar -tvzf "$payload/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+    bootbytes=$(tar -tvzf "$payload/boot.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
     targetbytes=$(lsblk -bdn -o SIZE "$target")
     bootfree=$(df -Pk /boot | awk 'NR==2 {printf "%.0f",$2*1024}')
     [[ $targetbytes -gt $((rootbytes+268435456)) && $bootfree -gt $((bootbytes+8388608)) ]] || die '目标分区容量不足'
     free=$(df -Pk "$stage" | awk 'NR==2 {printf "%.0f",$4*1024}')
     [[ $free -gt $((bootbytes*2+268435456)) ]] || die '共享分区不足以暂存和备份启动文件'
-    echo "$expected" >"$stage/verified"
+}
+
+inspect() {
+    local expected=${1:-}
+    [[ -f "$upload" && ! -L "$upload" ]] || die '请先上传固件'
+    digest=$(sha256sum "$upload" | awk '{print $1}')
+    [[ -z "$expected" || "$expected" == "$digest" ]] || die '文件在校验后发生变化，请重新上传'
+    open_image
+    validate_payload
+    [[ $(sha256sum "$upload" | awk '{print $1}') == "$digest" ]] || die '上传文件发生变化，请重新校验'
+    printf '%s\n' "$digest" >"$stage/verified"
 }
 preserve() {
     local path
@@ -88,13 +155,22 @@ preserve() {
     for path in etc/config/{network,dhcp,firewall,system,dropbear,uhttpd,luci,homeproxy,argon,ttyd} \
         etc/dropbear etc/homeproxy/certs etc/homeproxy/ruleset etc/homeproxy/rules \
         etc/homeproxy/userlist etc/homeproxy/userlist.txt etc/homeproxy/resources/direct_list.txt \
-        etc/homeproxy/resources/proxy_list.txt etc/uhttpd.crt etc/uhttpd.key; do
+        etc/homeproxy/resources/proxy_list.txt etc/uhttpd.crt etc/uhttpd.key \
+        etc/hosts etc/ethers etc/dnsmasq.conf etc/dnsmasq.d etc/nftables.d \
+        etc/firewall.user etc/crontabs/root root/.ssh; do
         [[ ! -L /$path ]] || die "配置路径不允许使用符号链接：$path"
         [[ ! -e /$path ]] || paths+=("$path")
     done
     tar -czpf "$stage/settings.tar.gz" -C / -- "${paths[@]}"
     awk -F: '$1=="root" {print; n++} END {if(n!=1)exit 1}' /etc/shadow >"$stage/root.shadow"
 }
+
+clear_boot() (
+    shopt -s nullglob dotglob
+    local path
+    for path in /boot/*; do rm -rf -- "$path" || exit 1; done
+)
+
 install() {
     local keep=$1 expected=$2 mp=$stage/new-root bootbackup=$stage/boot-backup
     [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
@@ -115,9 +191,10 @@ install() {
     uuid=$(uuidgen)
     mkfs.btrfs -f -U "$uuid" -L "EMMC_ROOTFS$((inactive-1))" -m single "$target"
     mount -t btrfs -o compress=zstd:6 "$target" "$mp"
+    root_mounted=1
     btrfs subvolume create "$mp/etc"
-    tar -xzpf "$stage/check/rootfs.tar.gz" -C "$mp"
-    (cd "$mp"; sha256sum -c "$stage/check/system-files.sha256" >&2)
+    tar -xzpf "$payload/rootfs.tar.gz" -C "$mp"
+    (cd "$mp"; sha256sum -c "$payload/system-files.sha256" >&2)
     mkdir -p "$mp"/{.snapshots,.reserved,boot,dev,mnt,overlay,proc,rom,run,sys,tmp}
     chmod 1777 "$mp/tmp"
     ln -s lib "$mp/lib64"; ln -s tmp "$mp/var"
@@ -153,15 +230,18 @@ EOF
         rm -f "$mp/etc/uci-defaults/zz-spadesv-n1"
     fi
     btrfs subvolume snapshot -r "$mp/etc" "$mp/.snapshots/etc-001"
-    sync; umount "$mp"
+    sync
+    btrfs device stats -c "$mp"
+    umount "$mp"
+    root_mounted=0
     # Stage and verify the complete boot tree before touching the shared BOOT.
     rm -rf "$stage/new-boot"; mkdir "$stage/new-boot"
-    tar -xzpf "$stage/check/boot.tar.gz" -C "$stage/new-boot"
-    (cd "$stage/new-boot"; sha256sum -c "$stage/check/boot-files.sha256" >&2)
+    tar -xzpf "$payload/boot.tar.gz" -C "$stage/new-boot"
+    (cd "$stage/new-boot"; sha256sum -c "$payload/boot-files.sha256" >&2)
     local file
     for file in ini cmd scr; do mv "$stage/new-boot/boot-emmc.$file" "$stage/new-boot/boot.$file"; done
     rm -f "$stage/new-boot"/{s905_autoscript*,aml_autoscript*}
-    if [[ $(cat "$stage/check/boot-mode") == 0 ]]; then
+    if [[ $(cat "$payload/boot-mode") == 0 ]]; then
         rm -f "$stage/new-boot/u-boot.ext" "$stage/new-boot/u-boot.emmc"
     else
         cp "$stage/new-boot/u-boot.ext" "$stage/new-boot/u-boot.emmc"
@@ -170,61 +250,79 @@ EOF
     [[ ! -f "$stage/new-boot/extlinux/extlinux.conf" ]] || sed -i -E "s/UUID=[^ ]+/UUID=$uuid/g" "$stage/new-boot/extlinux/extlinux.conf"
     grep -q "root=UUID=$uuid" "$stage/new-boot/uEnv.txt"
     (cd "$stage/new-boot"; find . -type f -exec sha256sum {} \;) >"$stage/copied-boot.sha256"
+    close_image || die '镜像设备卸载失败，已停止更新启动分区'
     # Shared FAT boot is not transactional. Keep a full backup on p4 and
     # restore it on a reported copy error; power loss still requires USB rescue.
-    if ! (find /boot -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + &&
+    if ! (clear_boot &&
           cp -R "$stage/new-boot/." /boot/ && sync &&
           (cd /boot; sha256sum -c "$stage/copied-boot.sha256" >&2)); then
-        find /boot -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+        clear_boot
         tar -xpf "$bootbackup/boot.tar" -C /boot
         sync
         die '启动文件更新失败，已尝试恢复原启动文件；请勿强制断电'
     fi
     rm -f "$stage/settings.tar.gz" "$stage/root.shadow"
-    rm -rf "$stage/check" "$stage/new-boot"
-    rm -f "$upload" "$stage/verified" "$stage/rootfs.list" "$stage/boot.list"
+    rm -rf "$stage/new-boot"
+    rm -f "$upload" "$stage/image.img" "$stage/verified" "$stage/rootfs.list" "$stage/boot.list"
     echo done >"$stage/state"
     rmdir "$lock"
     sync
     sleep 3
     /sbin/reboot
 }
+finish() {
+    local result=$?
+    trap - EXIT
+    set +e
+    if [[ "$root_mounted" == 1 ]]; then umount "$stage/new-root"; fi
+    close_image
+    rm -f "$stage/settings.tar.gz" "$stage/root.shadow"
+    if [[ $result != 0 ]]; then echo failed >"$stage/state"; fi
+    rmdir "$lock" 2>/dev/null
+    exit "$result"
+}
+
 main() {
     local action=${1:-} keep=${2:-} expected=${3:-}
     layout
     case "$action" in
         prepare)
             [[ ! -d "$lock" ]] || die '已有升级任务，请等待或检查日志'
-            [[ $(df -Pk "$stage" | awk 'NR==2 {print $4}') -gt 786432 ]] || die '共享分区至少需要 768 MiB 可用空间'
-            echo "$upload" ;;
+            [[ $(df -Pk "$stage" | awk 'NR==2 {print $4}') -gt 786432 ]] || die '共享分区空间不足，请先清理文件'
+            echo "$upload"
+            ;;
         check)
-            [[ "$keep" =~ ^[0-9a-f]{64}$ ]] || die '校验值不正确'
             mkdir "$lock" 2>/dev/null || die '已有升级任务'
             echo checking >"$stage/state"
-            (trap '' HUP; exec "$0" check-worker "$keep") >"$stage/upgrade.log" 2>&1 </dev/null &
-            echo '正在校验' ;;
+            (trap '' HUP; exec "$0" check-worker) >"$stage/upgrade.log" 2>&1 </dev/null &
+            echo '正在校验'
+            ;;
         check-worker)
-            trap 'echo failed >"$stage/state"; rmdir "$lock" 2>/dev/null || true' EXIT
-            inspect "$keep"
-            printf '%s\n' "$(metadata version)" "$(metadata commit)" >"$stage/info"
+            trap finish EXIT
+            inspect
+            printf '%s\n' "$version" "$commit" "$digest" >"$stage/info"
+            close_image || die '镜像设备卸载失败'
             echo checked >"$stage/state"
-            rmdir "$lock"; trap - EXIT ;;
+            ;;
         start)
             [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
-            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die '校验值不正确'
+            [[ "$expected" =~ ^[0-9a-f]{64}$ && $(cat "$stage/verified") == "$expected" &&
+               $(cat "$stage/state") == checked ]] || die '请先上传并校验固件'
             mkdir "$lock" 2>/dev/null || die '已有升级任务'
             echo running >"$stage/state"
             (trap '' HUP; exec "$0" worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
-            echo '已开始升级' ;;
+            echo '已开始升级'
+            ;;
         worker)
-            trap 'cd /; umount "$stage/new-root" 2>/dev/null || true; echo failed >"$stage/state"; rm -f "$stage/settings.tar.gz" "$stage/root.shadow"; rmdir "$lock" 2>/dev/null || true' EXIT
+            trap finish EXIT
             install "$keep" "$expected"
-            trap - EXIT ;;
+            ;;
         status)
             local state
             state=$(cat "$stage/state" 2>/dev/null || echo idle)
             echo "$state"
-            if [[ "$state" == checked ]]; then cat "$stage/info"; else tail -n 20 "$stage/upgrade.log" 2>/dev/null || true; fi ;;
+            if [[ "$state" == checked ]]; then cat "$stage/info"; else tail -n 20 "$stage/upgrade.log" 2>/dev/null || true; fi
+            ;;
         *) die '不支持的操作' ;;
     esac
 }

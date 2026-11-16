@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 """Exercise LAN changes with isolated command stubs; never change host networking."""
 import ipaddress
 import json
@@ -40,6 +42,7 @@ print('NETWORK='+str(n.network_address)); print('PREFIX='+str(n.prefixlen))
     reload = tool('reload', '#!/bin/sh\necho reload >> "$TEST_RELOAD"\n')
     tool('sysctl', '#!/bin/sh\nexit 0\n')
     script = (project/'files/common/usr/libexec/n1/network-sync.sh').read_text()
+    script=script.replace('/var/lock',str(base/'locks'))
     script=script.replace('. /lib/functions/network.sh', '. "'+str(library)+'"')
     script=script.replace('/bin/ipcalc.sh', str(ipcalc)).replace('/etc/init.d/firewall reload',str(reload))
     runner=tool('runner',script)
@@ -53,6 +56,11 @@ print('NETWORK='+str(n.network_address)); print('PREFIX='+str(n.prefixlen))
         before=reloads.read_text()
         subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
         assert before==reloads.read_text(), 'Unchanged LAN must not reload firewall'
+    tool('sysctl', '#!/bin/sh\nexit 1\n')
+    tool('logger', '#!/bin/sh\nexit 0\n')
     subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':''},check=True)
     assert json.loads(state.read_text())['firewall.n1_bypass_snat.enabled']=='0'
+    workers=[subprocess.Popen(['sh',str(runner)],env={**env,'TEST_SUBNETS':'10.0.0.2/24'}) for _ in range(4)]
+    assert all(worker.wait()==0 for worker in workers)
+    assert json.loads(state.read_text())['firewall.n1_bypass_snat.src_ip']==['10.0.0.0/24']
 print('LAN subnet changes, multiple addresses, no-op and interface-down checks passed.')

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 set -Eeuo pipefail
 root=$(realpath "${1:?root directory}")
 boot=$(realpath "${2:?boot directory}")
@@ -16,7 +17,9 @@ tar --numeric-owner -czpf "$factory/boot.tar.gz" -C "$boot" .
 header=$(od -An -tx1 -j8 -N4 "$boot/zImage" | tr -d ' \n')
 case "$header" in 00000801) echo 0 ;; *) echo 1 ;; esac > "$factory/boot-mode"
 (cd "$root"; sha256sum usr/bin/sing-box usr/sbin/emmc usr/sbin/n1-install \
-    sbin/firstboot etc/init.d/n1-hardware usr/libexec/n1/network-sync.sh; \
+    sbin/firstboot etc/init.d/n1-hardware usr/libexec/n1/network-sync.sh \
+    usr/libexec/n1/upgrade etc/n1-build/identity.json etc/n1-build/upgrade-abi \
+    etc/n1-build/source-commit usr/share/n1/NOTICE; \
     find lib/modules -type f -name '*.ko' -print0 | sort -z | xargs -0 -r sha256sum) \
     > "$factory/system-files.sha256"
 (cd "$boot"; sha256sum zImage uInitrd dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb) \

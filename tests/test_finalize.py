@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 """Execute the complete finalizer on temporary files, without disk operations."""
 import os
 import runpy
@@ -17,7 +19,7 @@ for mode in (0, 1):
         root = base / 'root'
         boot = base / 'boot'
         original = fixture / '.work/immortalwrt/rootfs-audit'
-        for name in ['scripts', 'files']:
+        for name in ['scripts', 'files', 'config']:
             shutil.copytree(project / name, fixture / name)
         (fixture / 'dist').mkdir()
         def write(path, data):
@@ -57,4 +59,6 @@ for mode in (0, 1):
         assert f"K510='{mode}'" in (root / 'etc/flippy-openwrt-release').read_text()
         assert './etc/homeproxy/certs/' in (root / 'etc/amlogic_backup_list.conf').read_text()
         assert (fixture / 'dist/native-audit.json').is_file()
+        assert not (root / 'usr/sbin/openwrt-update-amlogic').exists()
+        assert not (root / 'usr/sbin/openwrt-ddbr').exists()
 print('Complete finalizer passed for both boot modes; real disk/runtime checks remain in CI.')

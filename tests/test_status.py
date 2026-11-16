@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 """Check native row insertion and LuCI catalog interoperability fixtures."""
 import importlib.util
 import struct

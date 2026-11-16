@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026 SpadesV
 'use strict';
 // Exercise the actual patched view without a browser or package operations.
 const fs = require('node:fs');

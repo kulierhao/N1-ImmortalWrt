@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 # Run as root on the build host. Mount the newly built file read-only.
 set -Eeuo pipefail
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -31,25 +32,6 @@ root="$temp/root"
 (cd "$root/.factory"; sha256sum -c SHA256SUMS)
 tar -tzf "$root/.factory/rootfs.tar.gz" >/dev/null
 tar -tzf "$root/.factory/boot.tar.gz" >/dev/null
-python3 - "$root" "$project/dist/release/immortalwrt-n1-upgrade.tar" <<'PYUPGRADE'
-import hashlib, json, sys, tarfile
-from pathlib import Path
-root = Path(sys.argv[1])
-payloads = {'rootfs.tar.gz', 'boot.tar.gz', 'boot-mode', 'system-files.sha256', 'boot-files.sha256'}
-with tarfile.open(sys.argv[2]) as archive:
-    members = archive.getmembers()
-    assert len(members) == 7 and all(m.isfile() for m in members)
-    assert {m.name for m in members} == payloads | {'metadata.json', 'SHA256SUMS'}
-    meta = json.load(archive.extractfile('metadata.json'))
-    assert meta['project'] == 'spadesv/N1-ImmortalWrt' and meta['board'] == 'phicomm,n1'
-    assert meta['format'] == 1 and meta['config_abi'] == 1
-    assert meta['commit'] == (root / 'etc/n1-build/source-commit').read_text().strip()
-    assert "DISTRIB_RELEASE='%s'" % meta['version'] in (root / 'etc/openwrt_release').read_text()
-    for name in payloads:
-        actual = hashlib.file_digest(archive.extractfile(name), 'sha256').hexdigest()
-        with (root / '.factory' / name).open('rb') as source:
-            assert actual == hashlib.file_digest(source, 'sha256').hexdigest(), name
-PYUPGRADE
 python3 - "$root/.factory/rootfs.tar.gz" <<'PYFACTORY'
 import sys,tarfile
 with tarfile.open(sys.argv[1]) as archive:
@@ -70,6 +52,9 @@ for file in "etc/init.d/$PROXY_SERVICE" www/cgi-bin/luci etc/uci-defaults/zz-spa
     [[ -x "$root/$file" && $(stat -c %u:%g "$root/$file") == 0:0 ]]
 done
 [[ $(cat "$root/etc/n1-build/upgrade-abi") == 1 ]]
+cmp "$project/files/common/etc/n1-build/identity.json" "$root/etc/n1-build/identity.json"
+cmp "$project/NOTICE" "$root/usr/share/n1/NOTICE"
+[[ ! -e "$root/usr/sbin/openwrt-update-amlogic" && ! -e "$root/usr/sbin/openwrt-ddbr" ]]
 modules=(nft_tproxy nft_socket nf_tproxy_ipv4 nf_socket_ipv4 tun
          nf_flow_table nf_flow_table_inet nft_flow_offload)
 for module in "${modules[@]}"; do
@@ -92,14 +77,14 @@ cmp "$project/files/common/usr/libexec/platform/packet-steering.sh" "$root/usr/l
 [[ -x "$root/usr/libexec/platform/packet-steering.sh" ]]
 [[ -x "$root/usr/bin/perl" && -x "$root/usr/sbin/balethirq.pl" ]]
 [[ -f "$root/etc/balance_irq" ]]
-for script in usr/sbin/openwrt-install-amlogic usr/sbin/openwrt-update-amlogic \
+for script in usr/sbin/openwrt-install-amlogic \
     usr/sbin/openwrt-backup sbin/firstboot; do
     [[ -x "$root/$script" ]]
     bash -n "$root/$script"
 done
 # No optional application provisioning may remain in the eMMC installer.
 if grep -Eiq 'docker|adguard' "$root/usr/sbin/openwrt-install-amlogic" \
-    "$root/usr/sbin/openwrt-update-amlogic" "$root/etc/first_run.sh"; then
+    "$root/etc/first_run.sh"; then
     echo 'Unwanted application setup remains in eMMC installer' >&2
     exit 1
 fi

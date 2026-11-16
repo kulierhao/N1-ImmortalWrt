@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Frontend only; retain the pinned Flippy installer disk/boot/copy implementation.
+# SPDX-FileCopyrightText: 2026 SpadesV
+# Confirm the target before calling the Flippy installer.
 set -eu
-mode=fresh
 vendor=0
 for option in "$@"; do
     case "$option" in
@@ -54,10 +54,10 @@ if ! read -r answer || [ "$answer" != yes ]; then
     echo '已取消安装。'
     exit 1
 fi
-export N1_INSTALL_MODE="$mode" N1_WRITE_VENDOR_BOOTLOADER="$vendor"
+export N1_WRITE_VENDOR_BOOTLOADER="$vendor"
 # Force a new boot-area backup for this installation, avoiding a stale USB backup.
 if [ -f /root/BackupOldBootloader.img ]; then
     mv /root/BackupOldBootloader.img "/root/BackupOldBootloader.$(date +%Y%m%d%H%M%S).img"
 fi
-# Flippy's N1 model ID is 11 (Ophub's database previously used 101).
+# N1 model ID in the pinned Flippy database.
 exec /bin/bash /usr/sbin/openwrt-install-amlogic no 11 auto btrfs

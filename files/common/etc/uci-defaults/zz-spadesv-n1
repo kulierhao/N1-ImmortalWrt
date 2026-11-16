@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 # Run after distribution defaults. This is a first-boot preset, not a
 # periodic override: later LuCI changes are retained.
 set -e

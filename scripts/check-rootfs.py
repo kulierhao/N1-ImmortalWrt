@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 """Validate real installed files, proxy contract and runtime maintenance tools."""
 import hashlib
 import json
@@ -43,13 +45,17 @@ required = [
     'usr/share/luci/menu.d/n1-poweroff.json', 'usr/share/rpcd/acl.d/n1-poweroff.json',
     'www/luci-static/resources/view/system/n1-poweroff.js',
     'usr/libexec/n1/upgrade',
+    'etc/n1-build/identity.json', 'usr/share/n1/NOTICE',
     'usr/share/luci/menu.d/n1-upgrade.json', 'usr/share/rpcd/acl.d/n1-upgrade.json',
     'www/luci-static/resources/view/system/n1-upgrade.js',
 ]
 for name in required:
     assert (root / name).is_file(), f'Missing: {name}'
-for name in ['usr/share/luci/menu.d/luci-app-amlogic.json', 'etc/config/nikki',
-             'usr/libexec/mihomo', 'usr/sbin/pppd']:
+identity = json.loads((root / 'etc/n1-build/identity.json').read_text())
+assert identity['project'] == 'spadesv/N1-ImmortalWrt'
+assert identity['maintainer'] == 'SpadesV' and identity['config_abi'] == 1
+for name in ['usr/share/luci/menu.d/luci-app-amlogic.json',
+             'usr/sbin/openwrt-update-amlogic', 'usr/sbin/openwrt-ddbr', 'usr/sbin/pppd']:
     assert not (root / name).exists(), f'Unexpected: {name}'
 assert {'nf_flow_table_inet', 'nft_flow_offload'} <= set(
     (root / 'etc/modules.d/nft-offload').read_text().split())
@@ -81,7 +87,8 @@ def target_file(path):
 commands = ['btrfs', 'mkfs.btrfs', 'mkfs.fat', 'mkfs.ext4', 'fatlabel', 'chattr',
             'pv', 'uuidgen', 'fdisk', 'parted', 'blkid', 'lsblk', 'losetup',
             'ipcalc.sh', 'mount', 'umount', 'tar', 'gzip', 'md5sum', 'sha256sum',
-            'iperf3', 'mtr', 'jsonfilter', 'awk', 'grep', 'sed', 'find', 'dd', 'sync', 'bash', 'curl', 'poweroff']
+            'iperf3', 'mtr', 'jsonfilter', 'stat', 'od', 'flock', 'awk', 'grep', 'sed', 'find',
+            'dd', 'sync', 'bash', 'curl', 'poweroff']
 runtime_tools = {}
 for command in commands:
     candidates = [target_file(root / folder / command)

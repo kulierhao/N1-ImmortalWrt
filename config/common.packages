@@ -20,6 +20,8 @@ wget-ssl
 unzip
 bash
 jsonfilter
+coreutils-stat
+coreutils-od
 block-mount
 btrfs-progs
 e2fsprogs

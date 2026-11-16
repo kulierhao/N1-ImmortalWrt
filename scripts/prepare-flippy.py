@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 """Derive the N1-only path from a pinned Flippy packit checkout."""
 import re
 import sys
@@ -16,7 +18,6 @@ copy_uboot_to_fs
 config_first_run
 python3 "$N1_PROJECT/scripts/finalize-flippy.py" "$TGT_ROOT" "$TGT_BOOT" "$PWD" "$ROOTFS_UUID" || exit 1
 bash "$N1_PROJECT/scripts/create-factory.sh" "$TGT_ROOT" "$TGT_BOOT" || exit 1
-python3 "$N1_PROJECT/scripts/create-upgrade.py" "$TGT_ROOT/.factory" "$N1_PROJECT/dist/release/immortalwrt-n1-upgrade.tar" || exit 1
 create_snapshot "etc-000"
 btrfs property get -ts "$TGT_ROOT/.snapshots/etc-000" ro | grep -qx 'ro=true' || exit 1
 sync

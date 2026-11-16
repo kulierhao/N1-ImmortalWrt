@@ -1,5 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 # Copyright (C) 2021- ophub, https://github.com/ophub/amlogic-s9xxx-openwrt
 # Btrfs /etc recovery, derived from that project's firstboot script.
 set -euo pipefail

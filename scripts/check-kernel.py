@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 """Verify the pinned kernel's bytes, built-ins and actual matching .ko payload."""
 import hashlib
 import io
@@ -26,7 +28,7 @@ for line in data['sha256sums'].decode().splitlines():
 with tarfile.open(fileobj=io.BytesIO(data[f'boot-{release}.tar.gz'])) as boot:
     config = boot.extractfile(f'config-{release}').read().decode()
 config = dict(line.split('=', 1) for line in config.splitlines() if line.startswith('CONFIG_') and '=' in line)
-needed = {'CONFIG_NF_TABLES': 'nf_tables', 'CONFIG_NFT_TPROXY': 'nft_tproxy',
+needed = {'CONFIG_BLK_DEV_LOOP': 'loop', 'CONFIG_NF_TABLES': 'nf_tables', 'CONFIG_NFT_TPROXY': 'nft_tproxy',
           'CONFIG_NFT_SOCKET': 'nft_socket', 'CONFIG_NF_TPROXY_IPV4': 'nf_tproxy_ipv4',
           'CONFIG_NF_SOCKET_IPV4': 'nf_socket_ipv4', 'CONFIG_NFT_REDIR': 'nft_redir',
           'CONFIG_NFT_MASQ': 'nft_masq', 'CONFIG_TUN': 'tun', 'CONFIG_DUMMY': 'dummy',
@@ -48,7 +50,7 @@ with tarfile.open(fileobj=io.BytesIO(data[f'modules-{release}.tar.gz'])) as mods
         assert 'btrfs' in members, 'Pinned Flippy kernel lacks btrfs.ko'
         payload = mods.extractfile(members['btrfs']).read()
         assert f'vermagic={release} '.encode() in payload, 'Wrong Btrfs module vermagic'
-for symbol in ['CONFIG_IP_MULTIPLE_TABLES', 'CONFIG_INET_DIAG']:
+for symbol in ['CONFIG_IP_MULTIPLE_TABLES', 'CONFIG_INET_DIAG', 'CONFIG_DEVTMPFS']:
     assert config.get(symbol) == 'y', f'Missing built-in: {symbol}'
 assert config.get('CONFIG_CPU_FREQ_GOV_SCHEDUTIL') == 'y', 'schedutil unavailable'
 

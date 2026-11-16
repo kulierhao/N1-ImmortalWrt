@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 set -e
 uci -q batch <<'UCI'
 set homeproxy.config.routing_mode='bypass_mainland_china'

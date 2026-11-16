@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 SpadesV
 # Hash adaptation: Copyright 2009-2010 Jo-Philipp Wich; algorithm by Paul Hsieh.
 """Add one native table row and a standard LuCI LMO translation catalog."""
 import hashlib

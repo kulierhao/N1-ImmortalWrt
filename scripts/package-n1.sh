@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 set -Eeuo pipefail
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$project/scripts/lib.sh"
@@ -35,4 +36,4 @@ mapfile -t images < <(find "$upstream/output" -maxdepth 1 -type f -name "openwrt
 name="immortalwrt-${FIRMWARE_VERSION}-n1-${KERNEL_RELEASE}.img.gz"
 gzip -c "${images[0]}" > "$project/dist/release/$name"
 sudo bash "$project/scripts/verify-image.sh" "$project/dist/release/$name"
-(cd "$project/dist/release"; sha256sum -- *.img.gz *-upgrade.tar > SHA256SUMS)
+(cd "$project/dist/release"; sha256sum -- *.img.gz > SHA256SUMS)

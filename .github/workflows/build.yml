@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 name: N1-ImmortalWrt
 run-name: N1-ImmortalWrt · ${{ inputs.publish && inputs.release_tag || '25.12.2' }}
 
@@ -18,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: n1-native-firmware
+  group: n1-firmware
   cancel-in-progress: false
 
 jobs:
@@ -82,6 +84,7 @@ jobs:
           python3 tests/test_status.py
           python3 tests/test_factory.py
           python3 tests/test_upgrade.py
+          node tests/test_upgrade_view.js
 
       - name: 构建 ImmortalWrt 根文件系统
         run: bash scripts/build-rootfs.sh
@@ -93,7 +96,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: n1-native-${{ github.run_id }}-${{ github.run_attempt }}
+          name: n1-firmware-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             dist/release/
             dist/*.json
@@ -123,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           artifact=$(gh api --paginate "repos/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}/artifacts" |
-            jq -rs --arg prefix "n1-native-${GITHUB_RUN_ID}-" '[.[].artifacts[] | select((.name | startswith($prefix)) and (.expired == false))] | sort_by(.created_at) | last | .name // empty')
+            jq -rs --arg prefix "n1-firmware-${GITHUB_RUN_ID}-" '[.[].artifacts[] | select((.name | startswith($prefix)) and (.expired == false))] | sort_by(.created_at) | last | .name // empty')
           test -n "$artifact"
           gh run download "$GITHUB_RUN_ID" --name "$artifact" --dir firmware
           grep -Fx "Project commit: ${GITHUB_SHA}" firmware/image-audit.txt
@@ -138,7 +141,6 @@ jobs:
           images=(*.img.gz)
           [[ ${#images[@]} -eq 1 ]]
           test -s "${images[0]}"
-          test -s immortalwrt-n1-upgrade.tar
 
       - name: 发布正式固件
         run: |
@@ -173,8 +175,8 @@ jobs:
           else
             gh release edit "$RELEASE_TAG" --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
           fi
-          gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/*-upgrade.tar firmware/release/SHA256SUMS --clobber
-          gh release download "$RELEASE_TAG" --dir verify --pattern '*.img.gz' --pattern '*-upgrade.tar' --pattern SHA256SUMS
+          gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/SHA256SUMS --clobber
+          gh release download "$RELEASE_TAG" --dir verify --pattern '*.img.gz' --pattern SHA256SUMS
           cmp firmware/release/SHA256SUMS verify/SHA256SUMS
           (cd verify; sha256sum -c SHA256SUMS)
           gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest

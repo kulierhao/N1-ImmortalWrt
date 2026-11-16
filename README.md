@@ -80,10 +80,12 @@ emmc
 
 ## 🔄 固件升级
 
-后续升级使用本项目发布的 N1 固件。升级前请备份配置，升级期间保持供电，并保留启动 U 盘用于恢复。
+从 eMMC 启动后，打开 **系统 → N1 固件升级**，上传本项目新版本的 `.img.gz` 固件，校验通过后确认升级。
+
+默认保留配置和密码，取消勾选则恢复新固件的默认设置。升级前请备份配置，升级期间保持供电，并保留启动 U 盘用于恢复。
 
 ## 🙏 致谢
 
 [OpenWrt / LuCI](https://github.com/openwrt/openwrt) · [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) · [Flippy](https://github.com/unifreq/openwrt_packit) · [ophub](https://github.com/ophub/amlogic-s9xxx-openwrt) · [HomeProxy](https://github.com/immortalwrt/homeproxy) · [sing-box](https://github.com/SagerNet/sing-box) · [Argon](https://github.com/jerrykuku/luci-theme-argon)
 
-由 **SpadesV** 集成与维护，非 ImmortalWrt 官方发布的 N1 固件。项目自有脚本采用 [GPL-2.0-only](LICENSE)，第三方组件适用各自许可证。
+由 **SpadesV** 集成与维护，非 ImmortalWrt 官方发布的 N1 固件。项目自有脚本采用 [GPL-2.0-only](LICENSE)，第三方组件适用各自许可证。版权说明见 [NOTICE](NOTICE)。

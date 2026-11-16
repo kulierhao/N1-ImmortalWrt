@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
 """Exercise backup and recovery failures in temporary directories only."""
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import io
+import tarfile
 from pathlib import Path
 project=Path(__file__).resolve().parents[1]
 packit=Path(sys.argv[1]).resolve()
@@ -60,10 +64,33 @@ else: sys.exit(1)
     tool('tar','#!/bin/sh\nexit 2\n')
     r=subprocess.run(['bash','-c',header+block+'\nbackup'],env=settings,capture_output=True)
     assert r.returncode!=0 and (backup/'config.tar.gz').read_bytes()==previous
+    (tools/'tar').unlink()
+    # Restore user settings without replacing the current root UUID or startup.
+    restore=s[s.index('restore() {'):s.index('\ngen_fstab() {')]
+    restore=restore.replace('        cd /', '        cd "$LIVE"')
+    restore=restore.replace('/tmp/upload/',str(base/'no-upload')+'/')
+    restore=restore.replace('/mnt/',str(base/'no-mount')+'/')
+    for name in ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit']:
+        p=live/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('new system')
+    with tarfile.open(backup/'config.tar.gz','w:gz') as archive:
+        for name in ['etc/config/network','etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','usr/bin/old']:
+            data=b'old settings';member=tarfile.TarInfo('./'+name);member.size=len(data)
+            archive.addfile(member,io.BytesIO(data))
+    runner=header+'get_root_partition_name() { echo mmcblk2p2; };\n'+restore+'\nrestore'
+    r=subprocess.run(['bash','-c',runner],env=settings,capture_output=True,text=True)
+    assert r.returncode==0,r.stderr
+    assert (live/'etc/config/network').read_text()=='old settings'
+    for name in ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit']:
+        assert (live/name).read_text()=='new system'
+    assert not (live/'usr/bin/old').exists()
+    (base/'reboot').unlink()
+    (backup/'config.tar.gz').write_bytes(b'corrupt')
+    r=subprocess.run(['bash','-c',runner],env=settings,capture_output=True,text=True)
+    assert r.returncode!=0 and not (base/'reboot').exists()
 # Execute only the confirmation block: no device discovery or disk commands.
 s=(project/'files/common/usr/sbin/n1-install').read_text()
 a=s.index("printf '是否开始安装")
-b=s.index('export N1_INSTALL_MODE',a)
+b=s.index('export N1_WRITE_VENDOR_BOOTLOADER',a)
 block=s[a:b]+'echo START\n'
 for value in ['yes\n','no\n','\n','YES\n','other\n','']:
     r=subprocess.run(['sh','-c',block],input=value,text=True,capture_output=True)
