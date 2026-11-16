@@ -154,6 +154,22 @@ printf '%s\\n' "$package_count" "$prepared_root"
     assert result.returncode == 0, result.stderr
     assert (prepared / 'etc/apk/keys/official.pem').read_text() == 'official key'
 
+    # Migrating from the older N1 image must not resurrect its bundled Argon.
+    write(image / 'etc/apk/world', 'base\nluci-theme-carbon=1.1.6-r1\n')
+    rebuild_factory()
+    write(live / 'etc/n1-build/build.env', 'ARGON_VERSION=3.1.4\n')
+    write(live / 'etc/apk/world',
+          'base\nluci-theme-argon=3.1.4-r1\n'
+          'luci-i18n-argon-config-zh-cn=3.1.4-r1\nextra-app\n')
+    result = run()
+    assert result.returncode == 0, result.stderr
+    assert (work / 'packages.list').read_text() == 'extra-app\n'
+    assert not any('argon' in line for line in calls.read_text().splitlines())
+    (live / 'etc/n1-build/build.env').unlink()
+    write(live / 'etc/apk/world', 'base\nextra-app\n')
+    write(image / 'etc/apk/world', 'base\n')
+    rebuild_factory()
+
     for name in ['enabled', 'disabled']:
         file = live / 'etc/init.d' / name
         write(file, '#!/bin/sh\n'); file.chmod(0o755)

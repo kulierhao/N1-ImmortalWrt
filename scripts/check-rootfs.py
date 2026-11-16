@@ -33,9 +33,18 @@ required = [
     'usr/bin/n1-diagnose', 'www/cgi-bin/luci',
     'usr/share/luci/menu.d/luci-app-homeproxy.json',
     'etc/sysctl.d/99-n1-bypass.conf', 'usr/libexec/platform/packet-steering.sh',
-    'etc/modules.d/nft-offload', 'www/luci-static/argon/css/cascade.css',
-    'www/luci-static/resources/view/argon-config.js',
-    'usr/share/luci/menu.d/luci-app-argon-config.json', 'etc/config/argon',
+    'etc/modules.d/nft-offload', 'www/luci-static/carbon/carbon.css',
+    'www/luci-static/carbon/carbon.js',
+    'usr/share/ucode/luci/template/themes/carbon/header.ut',
+    'usr/share/ucode/luci/template/themes/carbon/footer.ut',
+    'usr/share/luci/menu.d/luci-theme-carbon.json',
+    'usr/share/rpcd/acl.d/luci-theme-carbon.json',
+    'usr/share/rpcd/acl.d/luci-theme-carbon-update.json',
+    'www/luci-static/resources/view/system/carbon-update.js',
+    'usr/libexec/rpcd/luci.carbon_update',
+    'usr/share/carbon/version', 'usr/share/carbon/keys/carbon-apk.pem',
+    'etc/apk/keys/carbon-apk.pem',
+    'lib/upgrade/keep.d/luci-theme-carbon',
     'usr/bin/ttyd', 'usr/share/luci/menu.d/luci-app-ttyd.json',
     'www/luci-static/resources/view/ttyd/term.js', 'bin/coremark', 'etc/coremark.sh',
     'sbin/cpuinfo', 'usr/share/rpcd/ucode/luci',
@@ -66,6 +75,8 @@ for name in [
     'usr/bin/docker', 'usr/bin/dockerd',
     'etc/AdGuardHome.yaml', 'opt/AdGuardHome',
     'etc/config/turboacc',
+    'www/luci-static/argon', 'etc/config/argon',
+    'usr/share/luci/menu.d/luci-app-argon-config.json',
 ]:
     assert not (root / name).exists(), f'Unexpected optional component: {name}'
 first_run = root / 'etc/first_run.sh'
@@ -130,10 +141,14 @@ for command in commands:
 assert any(target_file(root / folder / 'libz.so.1') for folder in ('lib', 'usr/lib')), \
     'zlib required by bundled module tools'
 world = (root / 'etc/apk/world').read_text().splitlines()
-argon_version = settings.get('ARGON_PACKAGE_VERSION', settings['ARGON_VERSION'] + '-r1')
-assert 'luci-theme-argon=' + argon_version in world
-assert 'luci-i18n-argon-config-zh-cn=' + argon_version in world
-assert 'Pinned version' in (root / 'www/luci-static/resources/view/package-manager.js').read_text()
+carbon_version = settings['CARBON_PACKAGE_VERSION']
+assert 'luci-theme-carbon=' + carbon_version in world
+assert not any(line.startswith(('luci-theme-argon', 'luci-app-argon-config',
+                                'luci-i18n-argon-config-zh-cn')) for line in world)
+assert (root / 'usr/share/carbon/version').read_text().strip() == carbon_version
+for key_path in ('usr/share/carbon/keys/carbon-apk.pem', 'etc/apk/keys/carbon-apk.pem'):
+    assert hashlib.sha256((root / key_path).read_bytes()).hexdigest() == settings['CARBON_KEY_SHA256']
+assert "set luci.main.mediaurlbase='/luci-static/carbon'" in preset
 assert 'hostname:string:ImmortalWrt'  in (root / 'etc/init.d/system').read_text()
 # IRQ helper still needs Perl; do not remove dependencies merely because SSH is simplified.
 for module in ['strict.pm', 'utf8.pm', 'Time/HiRes.pm', 'XSLoader.pm']:

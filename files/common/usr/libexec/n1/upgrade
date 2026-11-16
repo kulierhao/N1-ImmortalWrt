@@ -281,6 +281,7 @@ clear_boot() (
 
 install() {
     local keep=$1 expected=$2 mp=$stage/new-root bootbackup=$stage/boot-backup
+    local active_theme
     [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
     inspect "$expected"
     prepare_software "$keep"
@@ -339,6 +340,21 @@ EOF
     [[ $(btrfs property get -ts "$mp/.snapshots/etc-000" ro) == ro=true ]]
     if [[ "$keep" == keep ]]; then
         tar -xzpf "$stage/settings.tar.gz" -C "$mp"
+        # The previous project image bundled Argon. Retire that default
+        # without overriding a user who explicitly selected another theme.
+        if [[ -f /etc/n1-build/build.env ]] &&
+           grep -q '^ARGON_VERSION=' /etc/n1-build/build.env; then
+            if [[ -f "$mp/etc/config/luci" ]] &&
+               grep -Fq '/luci-static/argon' "$mp/etc/config/luci"; then
+                active_theme=$(uci -c "$mp/etc/config" -q get luci.main.mediaurlbase)
+                if [[ "$active_theme" == /luci-static/argon ]]; then
+                    uci -c "$mp/etc/config" set luci.main.mediaurlbase=/luci-static/carbon
+                    uci -c "$mp/etc/config" -q delete luci.themes.Argon || true
+                    uci -c "$mp/etc/config" commit luci
+                fi
+            fi
+            rm -f -- "$mp/etc/config/argon"
+        fi
         awk -F: 'NR==FNR {saved=$0; next} $1=="root" {$0=saved} {print}' "$stage/root.shadow" "$mp/etc/shadow" >"$mp/etc/shadow.new"
         chmod 600 "$mp/etc/shadow.new"; mv "$mp/etc/shadow.new" "$mp/etc/shadow"
         rm -f "$mp/etc/uci-defaults/zz-spadesv-n1"

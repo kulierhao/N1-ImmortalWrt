@@ -48,17 +48,30 @@ n1_prepare_packages() {
     local root=$work/prepared-root
     local -a names=() versions=() pins=() requests=()
     local -A base=()
+    local retiring_bundled_argon=0
     prepared_root=''
     package_count=0
     [[ -f "$live/etc/apk/world" && -f "$image/etc/apk/world" ]] || die '软件包清单缺失，不能保留软件升级'
     n1_package_names "$image/etc/apk/world" >"$work/base-names"
     while IFS= read -r name; do base[$name]=1; done <"$work/base-names"
     n1_package_names "$live/etc/apk/world" >"$work/current-names"
+    # Retire only themes bundled by our former Argon-based firmware.
+    # Do not silently discard manually added themes on Carbon-based releases.
+    if [[ -f "$live/etc/n1-build/build.env" ]] &&
+       grep -q '^ARGON_VERSION=' "$live/etc/n1-build/build.env" &&
+       [[ ${base[luci-theme-carbon]:-0} == 1 ]]; then
+        retiring_bundled_argon=1
+    fi
     while IFS= read -r line || [[ -n "$line" ]]; do
         [[ -n "$line" && "$line" != \#* ]] || continue
         [[ "$line" =~ ^([a-zA-Z0-9][a-zA-Z0-9_.+-]*) ]] || die '软件包清单无法识别'
         name=${BASH_REMATCH[1]}
         [[ ${base[$name]:-0} == 0 ]] || continue
+        if [[ "$retiring_bundled_argon" == 1 ]]; then
+            case "$name" in
+                luci-theme-argon|luci-i18n-argon-config-zh-cn) continue ;;
+            esac
+        fi
         requests+=("$line")
     done <"$live/etc/apk/world"
     printf '%s\n' "${requests[@]}" >"$work/packages.list"
