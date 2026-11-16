@@ -14,16 +14,14 @@
 | --- | --- |
 | 系统 | ImmortalWrt 25.12.2 |
 | 内核 | 6.12.117-flippy-95+o |
-| 管理界面 | Argon 3.1.4-r1 |
-| 代理管理 | HomeProxy 26.298.29275~c84adb9 |
-| 代理核心 | sing-box 1.12.25-r1 |
+| 主题 | Argon 3.1.4-r1 |
 
 ## 🧩 内置组件
 
 | 用途 | 组件 |
 | --- | --- |
-| 代理管理 | HomeProxy · sing-box |
-| 界面 | Argon · 中文 LuCI |
+| 代理管理 | HomeProxy 26.298.29275~c84adb9 |
+| 代理核心 | sing-box 1.12.25-r1 |
 | 系统管理 | 防火墙 · 软件包管理 · ttyd 网页终端 |
 | 诊断工具 | CoreMark · htop · tcpdump · ethtool |
 | 安装维护 | eMMC 安装 · 备份与恢复工具 · 关机入口 |
