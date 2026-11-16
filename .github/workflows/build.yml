@@ -81,6 +81,7 @@ jobs:
           python3 tests/test_maintenance.py .work/flippy
           python3 tests/test_status.py
           python3 tests/test_factory.py
+          python3 tests/test_upgrade.py
 
       - name: 构建 ImmortalWrt 根文件系统
         run: bash scripts/build-rootfs.sh
@@ -137,6 +138,7 @@ jobs:
           images=(*.img.gz)
           [[ ${#images[@]} -eq 1 ]]
           test -s "${images[0]}"
+          test -s immortalwrt-n1-upgrade.tar
 
       - name: 发布正式固件
         run: |
@@ -163,6 +165,7 @@ jobs:
             printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
             printf 'Argon %s · HomeProxy %s · sing-box %s\n\n' "$ARGON_VERSION" "$PROXY_APP_VERSION" "$PROXY_CORE_VERSION"
             printf '默认地址：`192.168.2.2` · 用户：`root` · 密码：空\n\n'
+            printf '`.img.gz`：U 盘镜像 · `upgrade.tar`：LuCI 升级包\n\n'
             printf '[安装说明](https://github.com/%s#-安装到-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
           } > release-notes.md
           if [ "$resume" = false ]; then
@@ -171,8 +174,8 @@ jobs:
           else
             gh release edit "$RELEASE_TAG" --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
           fi
-          gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/SHA256SUMS --clobber
-          gh release download "$RELEASE_TAG" --dir verify --pattern '*.img.gz' --pattern SHA256SUMS
+          gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/*-upgrade.tar firmware/release/SHA256SUMS --clobber
+          gh release download "$RELEASE_TAG" --dir verify --pattern '*.img.gz' --pattern '*-upgrade.tar' --pattern SHA256SUMS
           cmp firmware/release/SHA256SUMS verify/SHA256SUMS
           (cd verify; sha256sum -c SHA256SUMS)
           gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest

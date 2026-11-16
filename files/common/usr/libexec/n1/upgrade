@@ -1,0 +1,231 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# N1 dual-rootfs layout follows unifreq/openwrt_packit. Never writes bootloader.
+set -Eeuo pipefail
+umask 077
+die() { echo "$*" >&2; exit 1; }
+layout() {
+    [[ $(id -u) == 0 ]] || die '需要 root 权限'
+    [[ $(tr -d '\0' </proc/device-tree/model) == 'Phicomm N1' ]] || die '设备不是斐讯 N1'
+    root=$(awk '$2=="/" {print $1}' /proc/mounts)
+    [[ "$root" =~ ^/dev/(mmcblk[0-9]+)p([23])$ ]] || die '仅支持从 eMMC 启动后升级'
+    disk=${BASH_REMATCH[1]}; active=${BASH_REMATCH[2]}; inactive=$((5-active))
+    [[ -e /sys/block/$disk/${disk}boot0 || -e /sys/block/${disk}boot0 ]] || die '未识别到 eMMC'
+    bootdev=/dev/${disk}p1; target=/dev/${disk}p${inactive}; shared=/mnt/${disk}p4
+    [[ $(awk '$2=="/boot" {print $1}' /proc/mounts) == "$bootdev" ]] || die '启动分区不匹配'
+    [[ $(lsblk -dn -o LABEL "$bootdev") == EMMC_BOOT ]] || die '启动分区卷标不匹配'
+    [[ $(awk -v p="$shared" '$2==p {print $1}' /proc/mounts) == /dev/${disk}p4 ]] || die '共享分区未正确挂载'
+    [[ $(lsblk -dn -o FSTYPE "$root") == btrfs ]] || die '当前根分区不是 Btrfs'
+    [[ -f /etc/n1-build/source-commit && -f /etc/n1-build/upgrade-abi ]] || die '当前系统不支持此升级入口'
+    [[ $(cat /etc/n1-build/upgrade-abi) == 1 ]] || die '当前系统的配置格式不受支持'
+    # Never repartition an old layout automatically.
+    [[ $(cat /sys/class/block/${disk}p2/start) -ge 1638400 ]] || die '分区布局不受支持，请从 U 盘重新安装'
+    local part begin count previous=0 limit
+    limit=$(cat /sys/class/block/$disk/size)
+    for part in 1 2 3 4; do
+        begin=$(cat /sys/class/block/${disk}p${part}/start)
+        count=$(cat /sys/class/block/${disk}p${part}/size)
+        [[ $begin -ge $previous && $count -gt 0 && $((begin+count)) -le $limit ]] || die '分区范围异常，不能升级'
+        previous=$((begin+count))
+    done
+    [[ -b "$target" && $(lsblk -dn -o FSTYPE "$target") == btrfs ]] || die '备用根分区不受支持'
+    lock=/var/lock/n1-upgrade
+    mkdir -p /var/lock
+    stage=$shared/.n1-upgrade
+    [[ ! -L "$stage" ]] || die '升级目录不能是符号链接'
+    mkdir -p "$stage"; chmod 700 "$stage"
+    upload=$stage/firmware.tar
+}
+metadata() { jsonfilter -i "$stage/check/metadata.json" -e "@.$1"; }
+inspect() {
+    local expected=$1 name
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die '请填写发布页中的完整 SHA256'
+    [[ -f "$upload" && ! -L "$upload" ]] || die '请先上传升级包'
+    [[ $(sha256sum "$upload" | awk '{print $1}') == "$expected" ]] || die '升级包 SHA256 不匹配'
+    # The outer container may contain only these seven regular files, once each.
+    [[ $(tar -tf "$upload" | LC_ALL=C sort) == $'SHA256SUMS\nboot-files.sha256\nboot-mode\nboot.tar.gz\nmetadata.json\nrootfs.tar.gz\nsystem-files.sha256' ]] || die '升级包结构不正确'
+    [[ $(tar -tvf "$upload" | awk 'substr($1,1,1)!="-" {n++} END {print n+0}') == 0 ]] || die '升级包含有不允许的链接或设备'
+    local need free
+    need=$(du -k "$upload" | awk '{print $1}')
+    free=$(df -Pk "$stage" | awk 'NR==2 {print $4}')
+    [[ $free -gt $((need+262144)) ]] || die '共享分区空间不足，请先清理文件'
+    rm -rf "$stage/check"; mkdir "$stage/check"
+    tar -xf "$upload" -C "$stage/check" --no-same-owner
+    [[ $(wc -l <"$stage/check/SHA256SUMS") == 6 ]] || die '校验清单不正确'
+    [[ $(awk '{print $2}' "$stage/check/SHA256SUMS" | LC_ALL=C sort) == $'boot-files.sha256\nboot-mode\nboot.tar.gz\nmetadata.json\nrootfs.tar.gz\nsystem-files.sha256' ]] || die '校验清单路径不正确'
+    (cd "$stage/check"; sha256sum -c SHA256SUMS >&2) || die '升级包内部校验失败'
+    [[ $(metadata format) == 1 && $(metadata project) == spadesv/N1-ImmortalWrt && $(metadata board) == phicomm,n1 ]] || die '不是本项目的 N1 升级包'
+    [[ $(metadata config_abi) == 1 ]] || die '配置格式不兼容，请使用 U 盘安装'
+    [[ $(metadata commit) =~ ^[0-9a-f]{40}$ && $(metadata version) =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die '版本信息不正确'
+    [[ $(cat "$stage/check/boot-mode") =~ ^[01]$ ]] || die '引导模式不正确'
+    gzip -t "$stage/check/rootfs.tar.gz" "$stage/check/boot.tar.gz" || die '系统压缩包损坏'
+    # Refuse traversal before extracting either payload. Symlinks inside the
+    # trusted release payload are required by OpenWrt; release SHA is mandatory.
+    for name in rootfs boot; do
+        tar -tzf "$stage/check/$name.tar.gz" >"$stage/$name.list"
+        ! grep -Eq '(^/|(^|/)\.\.(/|$))' "$stage/$name.list" || die '系统包路径不安全'
+    done
+    [[ $(tar -xOzf "$stage/check/rootfs.tar.gz" etc/n1-build/upgrade-abi) == 1 ]] || die '系统包的配置格式不匹配'
+    [[ $(tar -xOzf "$stage/check/rootfs.tar.gz" etc/n1-build/source-commit) == "$(metadata commit)" ]] || die '系统包的来源版本不匹配'
+    for name in zImage uInitrd dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb boot-emmc.ini boot-emmc.cmd boot-emmc.scr uEnv.txt; do
+        grep -Fxq "./$name" "$stage/boot.list" || die "缺少启动文件：$name"
+    done
+    local rootbytes bootbytes targetbytes bootfree
+    rootbytes=$(tar -tvzf "$stage/check/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+    bootbytes=$(tar -tvzf "$stage/check/boot.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+    targetbytes=$(lsblk -bdn -o SIZE "$target")
+    bootfree=$(df -Pk /boot | awk 'NR==2 {printf "%.0f",$2*1024}')
+    [[ $targetbytes -gt $((rootbytes+268435456)) && $bootfree -gt $((bootbytes+8388608)) ]] || die '目标分区容量不足'
+    free=$(df -Pk "$stage" | awk 'NR==2 {printf "%.0f",$4*1024}')
+    [[ $free -gt $((bootbytes*2+268435456)) ]] || die '共享分区不足以暂存和备份启动文件'
+    echo "$expected" >"$stage/verified"
+}
+preserve() {
+    local path
+    # Keep settings, certificates and keys; never copy init scripts, package
+    # databases, old binaries, fstab or the complete passwd/group files.
+    local -a paths=()
+    for path in etc/config/{network,dhcp,firewall,system,dropbear,uhttpd,luci,homeproxy,argon,ttyd} \
+        etc/dropbear etc/homeproxy/certs etc/homeproxy/ruleset etc/homeproxy/rules \
+        etc/homeproxy/userlist etc/homeproxy/userlist.txt etc/homeproxy/resources/direct_list.txt \
+        etc/homeproxy/resources/proxy_list.txt etc/uhttpd.crt etc/uhttpd.key; do
+        [[ ! -L /$path ]] || die "配置路径不允许使用符号链接：$path"
+        [[ ! -e /$path ]] || paths+=("$path")
+    done
+    tar -czpf "$stage/settings.tar.gz" -C / -- "${paths[@]}"
+    awk -F: '$1=="root" {print; n++} END {if(n!=1)exit 1}' /etc/shadow >"$stage/root.shadow"
+}
+install() {
+    local keep=$1 expected=$2 mp=$stage/new-root bootbackup=$stage/boot-backup
+    [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
+    inspect "$expected"
+    [[ "$keep" != keep ]] || preserve
+    rm -rf "$bootbackup"; mkdir "$bootbackup"
+    tar -cpf "$bootbackup/boot.tar" -C /boot .
+    echo "$root" >"$bootbackup/root-device"
+    # Refuse any nested mount; unmount the one ordinary automount only.
+    local mounts
+    mounts=$(lsblk -nr -o MOUNTPOINTS "$target" | sed '/^$/d')
+    if [[ -n "$mounts" ]]; then
+        [[ $(printf '%s\n' "$mounts" | wc -l) == 1 && "$mounts" == /mnt/${disk}p${inactive} ]] || die '备用分区有额外挂载，请先卸载'
+        umount "$mounts"
+    fi
+    mkdir -p "$mp"
+    local uuid
+    uuid=$(uuidgen)
+    mkfs.btrfs -f -U "$uuid" -L "EMMC_ROOTFS$((inactive-1))" -m single "$target"
+    mount -t btrfs -o compress=zstd:6 "$target" "$mp"
+    btrfs subvolume create "$mp/etc"
+    tar -xzpf "$stage/check/rootfs.tar.gz" -C "$mp"
+    (cd "$mp"; sha256sum -c "$stage/check/system-files.sha256" >&2)
+    mkdir -p "$mp"/{.snapshots,.reserved,boot,dev,mnt,overlay,proc,rom,run,sys,tmp}
+    chmod 1777 "$mp/tmp"
+    ln -s lib "$mp/lib64"; ln -s tmp "$mp/var"
+    [[ ! -f "$mp/etc/rc.local.orig" ]] || cp "$mp/etc/rc.local.orig" "$mp/etc/rc.local"
+    rm -f "$mp/etc/first_run.sh" "$mp/etc/part_size" "$mp/etc/rc.local.orig"
+    cat >"$mp/etc/fstab" <<EOF
+UUID=$uuid / btrfs compress=zstd:6 0 1
+LABEL=EMMC_BOOT /boot vfat defaults 0 2
+EOF
+    cat >"$mp/etc/config/fstab" <<EOF
+config global
+ option anon_mount '1'
+ option auto_mount '1'
+ option auto_swap '0'
+config mount
+ option target '/rom'
+ option uuid '$uuid'
+ option fstype 'btrfs'
+ option options 'compress=zstd:6'
+ option enabled '1'
+config mount
+ option target '/boot'
+ option label 'EMMC_BOOT'
+ option fstype 'vfat'
+ option enabled '1'
+EOF
+    btrfs subvolume snapshot -r "$mp/etc" "$mp/.snapshots/etc-000"
+    [[ $(btrfs property get -ts "$mp/.snapshots/etc-000" ro) == ro=true ]]
+    if [[ "$keep" == keep ]]; then
+        tar -xzpf "$stage/settings.tar.gz" -C "$mp"
+        awk -F: 'NR==FNR {saved=$0; next} $1=="root" {$0=saved} {print}' "$stage/root.shadow" "$mp/etc/shadow" >"$mp/etc/shadow.new"
+        chmod 600 "$mp/etc/shadow.new"; mv "$mp/etc/shadow.new" "$mp/etc/shadow"
+        rm -f "$mp/etc/uci-defaults/zz-spadesv-n1"
+    fi
+    btrfs subvolume snapshot -r "$mp/etc" "$mp/.snapshots/etc-001"
+    sync; umount "$mp"
+    # Stage and verify the complete boot tree before touching the shared BOOT.
+    rm -rf "$stage/new-boot"; mkdir "$stage/new-boot"
+    tar -xzpf "$stage/check/boot.tar.gz" -C "$stage/new-boot"
+    (cd "$stage/new-boot"; sha256sum -c "$stage/check/boot-files.sha256" >&2)
+    local file
+    for file in ini cmd scr; do mv "$stage/new-boot/boot-emmc.$file" "$stage/new-boot/boot.$file"; done
+    rm -f "$stage/new-boot"/{s905_autoscript*,aml_autoscript*}
+    if [[ $(cat "$stage/check/boot-mode") == 0 ]]; then
+        rm -f "$stage/new-boot/u-boot.ext" "$stage/new-boot/u-boot.emmc"
+    else
+        cp "$stage/new-boot/u-boot.ext" "$stage/new-boot/u-boot.emmc"
+    fi
+    sed -i -E "s/UUID=[^ ]+/UUID=$uuid/g" "$stage/new-boot/uEnv.txt"
+    [[ ! -f "$stage/new-boot/extlinux/extlinux.conf" ]] || sed -i -E "s/UUID=[^ ]+/UUID=$uuid/g" "$stage/new-boot/extlinux/extlinux.conf"
+    grep -q "root=UUID=$uuid" "$stage/new-boot/uEnv.txt"
+    (cd "$stage/new-boot"; find . -type f -exec sha256sum {} \;) >"$stage/copied-boot.sha256"
+    # Shared FAT boot is not transactional. Keep a full backup on p4 and
+    # restore it on a reported copy error; power loss still requires USB rescue.
+    if ! (find /boot -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + &&
+          cp -R "$stage/new-boot/." /boot/ && sync &&
+          (cd /boot; sha256sum -c "$stage/copied-boot.sha256" >&2)); then
+        find /boot -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+        tar -xpf "$bootbackup/boot.tar" -C /boot
+        sync
+        die '启动文件更新失败，已尝试恢复原启动文件；请勿强制断电'
+    fi
+    rm -f "$stage/settings.tar.gz" "$stage/root.shadow"
+    rm -rf "$stage/check" "$stage/new-boot"
+    rm -f "$upload" "$stage/verified" "$stage/rootfs.list" "$stage/boot.list"
+    echo done >"$stage/state"
+    rmdir "$lock"
+    sync
+    sleep 3
+    /sbin/reboot
+}
+main() {
+    local action=${1:-} keep=${2:-} expected=${3:-}
+    layout
+    case "$action" in
+        prepare)
+            [[ ! -d "$lock" ]] || die '已有升级任务，请等待或检查日志'
+            [[ $(df -Pk "$stage" | awk 'NR==2 {print $4}') -gt 786432 ]] || die '共享分区至少需要 768 MiB 可用空间'
+            echo "$upload" ;;
+        check)
+            [[ "$keep" =~ ^[0-9a-f]{64}$ ]] || die '校验值不正确'
+            mkdir "$lock" 2>/dev/null || die '已有升级任务'
+            echo checking >"$stage/state"
+            (trap '' HUP; exec "$0" check-worker "$keep") >"$stage/upgrade.log" 2>&1 </dev/null &
+            echo '正在校验' ;;
+        check-worker)
+            trap 'echo failed >"$stage/state"; rmdir "$lock" 2>/dev/null || true' EXIT
+            inspect "$keep"
+            printf '%s\n' "$(metadata version)" "$(metadata commit)" >"$stage/info"
+            echo checked >"$stage/state"
+            rmdir "$lock"; trap - EXIT ;;
+        start)
+            [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die '校验值不正确'
+            mkdir "$lock" 2>/dev/null || die '已有升级任务'
+            echo running >"$stage/state"
+            (trap '' HUP; exec "$0" worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
+            echo '已开始升级' ;;
+        worker)
+            trap 'cd /; umount "$stage/new-root" 2>/dev/null || true; echo failed >"$stage/state"; rm -f "$stage/settings.tar.gz" "$stage/root.shadow"; rmdir "$lock" 2>/dev/null || true' EXIT
+            install "$keep" "$expected"
+            trap - EXIT ;;
+        status)
+            local state
+            state=$(cat "$stage/state" 2>/dev/null || echo idle)
+            echo "$state"
+            if [[ "$state" == checked ]]; then cat "$stage/info"; else tail -n 20 "$stage/upgrade.log" 2>/dev/null || true; fi ;;
+        *) die '不支持的操作' ;;
+    esac
+}
+main "$@"

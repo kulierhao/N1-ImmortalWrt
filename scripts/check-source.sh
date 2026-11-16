@@ -2,6 +2,8 @@
 set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 for file in scripts/*.sh; do bash -n "$file"; done
+bash -n files/common/usr/libexec/n1/upgrade
+node --check files/common/www/luci-static/resources/view/system/n1-upgrade.js
 while IFS= read -r -d '' file; do
     if head -n 1 "$file" | grep -q '^#!/bin/sh'; then sh -n "$file"; fi
 done < <(find files -type f -print0)

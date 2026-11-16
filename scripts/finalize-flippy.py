@@ -16,6 +16,7 @@ original = project / '.work/immortalwrt/rootfs-audit'
 assert root != Path('/') and boot != Path('/')
 assert (root / 'etc/config/homeproxy').is_file()
 assert (boot / 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb').is_file()
+(root / 'etc/n1-build/upgrade-abi').write_text('1\n')
 
 def copy(src, target, executable=False):
     target.parent.mkdir(parents=True, exist_ok=True)

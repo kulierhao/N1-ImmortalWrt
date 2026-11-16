@@ -31,6 +31,25 @@ root="$temp/root"
 (cd "$root/.factory"; sha256sum -c SHA256SUMS)
 tar -tzf "$root/.factory/rootfs.tar.gz" >/dev/null
 tar -tzf "$root/.factory/boot.tar.gz" >/dev/null
+python3 - "$root" "$project/dist/release/immortalwrt-n1-upgrade.tar" <<'PYUPGRADE'
+import hashlib, json, sys, tarfile
+from pathlib import Path
+root = Path(sys.argv[1])
+payloads = {'rootfs.tar.gz', 'boot.tar.gz', 'boot-mode', 'system-files.sha256', 'boot-files.sha256'}
+with tarfile.open(sys.argv[2]) as archive:
+    members = archive.getmembers()
+    assert len(members) == 7 and all(m.isfile() for m in members)
+    assert {m.name for m in members} == payloads | {'metadata.json', 'SHA256SUMS'}
+    meta = json.load(archive.extractfile('metadata.json'))
+    assert meta['project'] == 'spadesv/N1-ImmortalWrt' and meta['board'] == 'phicomm,n1'
+    assert meta['format'] == 1 and meta['config_abi'] == 1
+    assert meta['commit'] == (root / 'etc/n1-build/source-commit').read_text().strip()
+    assert "DISTRIB_RELEASE='%s'" % meta['version'] in (root / 'etc/openwrt_release').read_text()
+    for name in payloads:
+        actual = hashlib.file_digest(archive.extractfile(name), 'sha256').hexdigest()
+        with (root / '.factory' / name).open('rb') as source:
+            assert actual == hashlib.file_digest(source, 'sha256').hexdigest(), name
+PYUPGRADE
 python3 - "$root/.factory/rootfs.tar.gz" <<'PYFACTORY'
 import sys,tarfile
 with tarfile.open(sys.argv[1]) as archive:
@@ -47,9 +66,10 @@ btrfs property get -ts "$root/.snapshots/etc-000" ro | grep -qx 'ro=true'
 [[ -f "$temp/boot/config-$KERNEL_RELEASE" ]]
 grep -q "DISTRIB_RELEASE='$FIRMWARE_VERSION'" "$root/etc/openwrt_release"
 for file in "etc/init.d/$PROXY_SERVICE" www/cgi-bin/luci etc/uci-defaults/zz-spadesv-n1 usr/libexec/n1/proxy-preset.sh \
-    etc/init.d/n1-hardware usr/sbin/n1-install usr/sbin/emmc usr/sbin/openwrt-install-amlogic; do
+    etc/init.d/n1-hardware usr/sbin/n1-install usr/sbin/emmc usr/libexec/n1/upgrade usr/sbin/openwrt-install-amlogic; do
     [[ -x "$root/$file" && $(stat -c %u:%g "$root/$file") == 0:0 ]]
 done
+[[ $(cat "$root/etc/n1-build/upgrade-abi") == 1 ]]
 modules=(nft_tproxy nft_socket nf_tproxy_ipv4 nf_socket_ipv4 tun
          nf_flow_table nf_flow_table_inet nft_flow_offload)
 for module in "${modules[@]}"; do

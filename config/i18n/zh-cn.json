@@ -1,4 +1,18 @@
 {
   "Maintainer": "维护者",
-  "Pinned version": "版本已固定"
+  "Pinned version": "版本已固定",
+  "N1 Firmware Upgrade": "N1 固件升级",
+  "Enter the SHA256 from the release page.": "请填写发布页中升级包对应的 SHA256。",
+  "Checking firmware…": "正在校验固件…",
+  "Confirm upgrade": "确认升级",
+  "Keep current settings and password.": "保留当前配置和密码。",
+  "Reset settings and password.": "恢复新固件的默认配置和密码。",
+  "Do not disconnect power. Keep a bootable USB drive for recovery.": "升级时请勿断电，请保留可启动的 U 盘用于恢复。",
+  "Upgrading firmware…": "正在升级固件…",
+  "Wait for the device to restart. With reset settings, reconnect at 192.168.2.2.": "请等待设备重启。恢复默认配置后，请通过 192.168.2.2 重新连接。",
+  "Upgrade failed": "升级失败",
+  "Upgrade firmware": "升级固件",
+  "Upload firmware": "上传固件",
+  "Upload the N1 upgrade.tar package from this project. Disk images and official armsr images are not supported here.": "请上传本项目的 N1 upgrade.tar 升级包。本入口不支持磁盘镜像及官方 armsr 镜像。",
+  "Installed packages are replaced by the firmware components. The shared partition is preserved.": "后装软件由新版内置组件替换，共享分区中的个人文件保留。"
 }

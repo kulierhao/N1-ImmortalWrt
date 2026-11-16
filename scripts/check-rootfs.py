@@ -42,6 +42,9 @@ required = [
     'etc/init.d/n1-hardware', 'usr/sbin/n1-install', 'usr/sbin/emmc',
     'usr/share/luci/menu.d/n1-poweroff.json', 'usr/share/rpcd/acl.d/n1-poweroff.json',
     'www/luci-static/resources/view/system/n1-poweroff.js',
+    'usr/libexec/n1/upgrade',
+    'usr/share/luci/menu.d/n1-upgrade.json', 'usr/share/rpcd/acl.d/n1-upgrade.json',
+    'www/luci-static/resources/view/system/n1-upgrade.js',
 ]
 for name in required:
     assert (root / name).is_file(), f'Missing: {name}'
@@ -78,7 +81,7 @@ def target_file(path):
 commands = ['btrfs', 'mkfs.btrfs', 'mkfs.fat', 'mkfs.ext4', 'fatlabel', 'chattr',
             'pv', 'uuidgen', 'fdisk', 'parted', 'blkid', 'lsblk', 'losetup',
             'ipcalc.sh', 'mount', 'umount', 'tar', 'gzip', 'md5sum', 'sha256sum',
-            'iperf3', 'mtr', 'awk', 'grep', 'sed', 'find', 'dd', 'sync', 'bash', 'curl', 'poweroff']
+            'iperf3', 'mtr', 'jsonfilter', 'awk', 'grep', 'sed', 'find', 'dd', 'sync', 'bash', 'curl', 'poweroff']
 runtime_tools = {}
 for command in commands:
     candidates = [target_file(root / folder / command)

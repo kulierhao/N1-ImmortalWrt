@@ -19,6 +19,7 @@ curl
 wget-ssl
 unzip
 bash
+jsonfilter
 block-mount
 btrfs-progs
 e2fsprogs
