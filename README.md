@@ -8,13 +8,34 @@
 
 [📥 下载固件](https://github.com/spadesv/N1-ImmortalWrt/releases)
 
-## 📦 固件信息
-
-| 项目 | 配置 |
-| --- | --- |
-| 系统 | ImmortalWrt 25.12.2 |
-| 内核 | 6.12.117-flippy-95+o |
-| 主题 | Argon 3.1.4-r1 |
+<table width="100%">
+  <thead>
+    <tr>
+      <th colspan="2" align="left">📦 固件信息</th>
+      <th colspan="2" align="left">🔑 登录信息</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>系统</td>
+      <td>ImmortalWrt 25.12.2</td>
+      <td>管理页面</td>
+      <td><a href="http://192.168.2.2">192.168.2.2</a></td>
+    </tr>
+    <tr>
+      <td>内核</td>
+      <td>6.12.117-flippy-95+o</td>
+      <td>用户名</td>
+      <td><code>root</code></td>
+    </tr>
+    <tr>
+      <td>主题</td>
+      <td>Argon 3.1.4-r1</td>
+      <td>默认密码</td>
+      <td>空，首次登录后设置。</td>
+    </tr>
+  </tbody>
+</table>
 
 ## 🧩 内置组件
 
@@ -36,12 +57,6 @@
 | N1 旁路由 | `192.168.2.2` |
 
 需要经过 N1 的设备，将 IPv4 网关和 DNS 设为 `192.168.2.2`。使用其他网段时，请先调整 N1 的网络配置。
-
-## 🔑 登录信息
-
-- 管理页面：http://192.168.2.2
-- 用户名：`root`
-- 默认密码：空，首次登录后设置。
 
 ## 🚀 安装到 eMMC
 
