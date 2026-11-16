@@ -8,8 +8,6 @@
 
 [下载构建产物](https://github.com/spadesv/n1-immortalwrt-native/actions)
 
-> 当前为测试版，正在进行实机验收。eMMC 安装、恢复与升级尚未完成验证。
-
 ## 📦 固件信息
 
 | 项目 | 配置 |
@@ -45,7 +43,7 @@ CPU 使用 schedutil，范围 1.0–1.512 GHz。白灯在启动时点亮，启�
 
 ## 🚀 安装到 eMMC
 
-**当前仅建议 U 盘测试。以下为安装流程说明，不代表 eMMC 验收已完成。安装会重新分区并清除 eMMC 数据，请提前备份。**
+**安装会重新分区并清除 eMMC 数据，请提前备份。**
 
 1. 下载 Actions 构建产物并解压 ZIP，按 `SHA256SUMS` 校验 `release/` 中的 `.img.gz`。
 2. 将镜像写入 U 盘，从 U 盘启动 N1，完成系统检查。
@@ -66,7 +64,7 @@ n1-install
 
 `--vendor-bootloader` 会额外写入随附厂商引导，通常无需使用。保留可用启动 U 盘与独立备份。安装会清除全部 eMMC 分区数据，包括共享分区。
 
-升级和恢复工具仍需实测，不使用 LuCI 通用 sysupgrade 升级此镜像。
+不使用 LuCI 通用 sysupgrade 升级此镜像。
 
 ## 🔧 手动构建
 
@@ -76,6 +74,6 @@ n1-install
 
 ## 🙏 致谢
 
-[ImmortalWrt](https://github.com/immortalwrt/immortalwrt) · [OpenWrt / LuCI](https://github.com/openwrt/luci) · [Flippy](https://github.com/unifreq/openwrt_packit) · [ophub](https://github.com/ophub/amlogic-s9xxx-openwrt) · [HomeProxy](https://github.com/immortalwrt/homeproxy) · [sing-box](https://github.com/SagerNet/sing-box) · [Argon](https://github.com/jerrykuku/luci-theme-argon)
+[ImmortalWrt](https://github.com/immortalwrt/immortalwrt) · [Flippy](https://github.com/unifreq/openwrt_packit) · [ophub](https://github.com/ophub/amlogic-s9xxx-openwrt) · [HomeProxy](https://github.com/immortalwrt/homeproxy) · [sing-box](https://github.com/SagerNet/sing-box) · [Argon](https://github.com/jerrykuku/luci-theme-argon)
 
 由 **SpadesV** 集成与维护，非 ImmortalWrt 官方发布的 N1 固件。项目自有脚本采用 [GPL-2.0-only](LICENSE)，第三方组件适用各自许可证。
