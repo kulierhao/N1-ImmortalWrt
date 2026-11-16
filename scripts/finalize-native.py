@@ -5,12 +5,17 @@ import json
 import os
 import shutil
 import sys
+import subprocess
 from pathlib import Path
 
 root, original, project = (Path(p).resolve() for p in sys.argv[1:4])
 assert root != Path('/') and original != Path('/')
 assert (root / 'etc/ophub-release').is_file(), 'Platform adaptation incomplete'
 assert (original / 'sbin/cpuinfo').is_file(), 'ImmortalWrt autocore is missing'
+
+# Keep the reviewed partition/boot/copy implementation, remove optional apps.
+subprocess.run([sys.executable, str(project / 'scripts/clean-installer.py'),
+                str(root / 'usr/sbin/openwrt-install-amlogic')], check=True)
 
 # Restore exact files supplied by the selected distribution, not a hand-drawn banner.
 restored = {}
@@ -74,6 +79,7 @@ report = {
     'ssh_extra_status': False,
     'amlogic_luci': False,
     'install_model_id': 101,
+    'installer_optional_app_setup': False,
     'logo_ready_condition': 'normal init reached rc.local; not proxy health',
     'runtime_tested': False,
 }

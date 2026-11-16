@@ -63,6 +63,11 @@ for script in usr/sbin/openwrt-install-amlogic usr/sbin/openwrt-update-amlogic \
     [[ -x "$root/$script" ]]
     bash -n "$root/$script"
 done
+# No optional application provisioning may remain in the eMMC installer.
+if grep -Eiq 'docker|adguard' "$root/usr/sbin/openwrt-install-amlogic"; then
+    echo 'Unwanted application setup remains in eMMC installer' >&2
+    exit 1
+fi
 [[ -s "$temp/boot/dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb" ]]
 [[ -s "$temp/boot/u-boot-n1.bin" ]]
 [[ $(stat -c %s "$root/lib/u-boot/u-boot-2015-phicomm-n1.bin") == 4194304 ]]

@@ -20,5 +20,5 @@ echo 'This erases the internal eMMC. Back up existing data first.'
 printf 'Type ERASE to install this running N1 system: '
 read -r answer
 [ "$answer" = ERASE ] || exit 1
-# ID 101 is fixed and checked at build time. Do not replace the existing bootloader.
+# ID 101 is fixed. Decline mainline U-Boot; upstream may write its bundled vendor U-Boot.
 exec /bin/bash /usr/sbin/openwrt-install-amlogic no 101 auto btrfs
