@@ -41,8 +41,14 @@ source "$1"
 n1_check_carbon_transition "$2" "$3"
 '''
     def case(old, new):
-        (live / 'usr/share/carbon/version').write_text(old + '\\n')
-        (image / 'usr/share/carbon/version').write_text(new + '\\n')
+        for version, value in (
+            (live / 'usr/share/carbon/version', old),
+            (image / 'usr/share/carbon/version', new),
+        ):
+            if value is None:
+                version.unlink(missing_ok=True)
+            else:
+                version.write_text(value + '\n')
         return subprocess.run(['bash','-c',script,'sh',
                                str(base / 'files/common/usr/libexec/n1/packages.sh'),
                                str(live),str(image)],
@@ -53,9 +59,7 @@ n1_check_carbon_transition "$2" "$3"
     downgraded = case('1.1.7-r1','1.1.6-r1')
     assert downgraded.returncode != 0 and '降级' in downgraded.stderr
     assert case('garbage','1.1.6-r1').returncode != 0
-    (image / 'usr/share/carbon/version').unlink()
-    assert case('1.1.6-r1','1.1.6-r1').returncode != 0
-    (live / 'usr/share/carbon/version').unlink()
-    assert case('1.1.6-r1','1.1.6-r1').returncode == 0
+    assert case('1.1.6-r1',None).returncode != 0
+    assert case(None,'1.1.6-r1').returncode == 0
 
 print('Carbon updater version freedom, independent key trust and downgrade safety passed.')
