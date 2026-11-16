@@ -1,62 +1,120 @@
-# Phicomm N1 · ImmortalWrt
+<div align="center">
+  <img src="https://qna.smzdm.com/201805/03/5aeb02b7628e87053.jpg_e1080.jpg" alt="Phicomm N1" width="320">
+  <h1>Phicomm N1 · ImmortalWrt</h1>
+  <p>基于 ImmortalWrt 稳定版与 Flippy 内核构建，专为斐讯 N1 定制的纯净单网口旁路由固件。</p>
+  <p>
+    <a href="https://github.com/spadesv/N1-ImmortalWrt/releases">
+      <img src="https://img.shields.io/badge/下载固件-Releases-18181b?style=flat-square&logo=github&logoColor=white" alt="下载固件">
+    </a>
+  </p>
+</div>
 
-**纯粹 · 克制 · 专为斐讯 N1 打造的原生级单臂旁路由固件**
+<table width="100%">
+  <thead>
+    <tr>
+      <th colspan="2" align="left">固件环境</th>
+      <th colspan="2" align="left">登录与网络拓扑</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td width="14%"><b>系统版本</b></td>
+      <td width="36%">ImmortalWrt 25.12.2</td>
+      <td width="14%"><b>管理页面</b></td>
+      <td width="36%"><a href="http://192.168.2.2">192.168.2.2</a></td>
+    </tr>
+    <tr>
+      <td><b>内核版本</b></td>
+      <td>6.12.117-flippy-95+o</td>
+      <td><b>登录凭据</b></td>
+      <td>用户名 <code>root</code> · 默认密码 <code>空</code>（直接登录）</td>
+    </tr>
+    <tr>
+      <td><b>默认主题</b></td>
+      <td>Carbon 1.1.6-r1（很漂亮的新主题）</td>
+      <td><b>主路由地址</b></td>
+      <td><code>192.168.2.1</code>（负责拨号与 DHCP）</td>
+    </tr>
+    <tr>
+      <td><b>灯光控制</b></td>
+      <td>系统启动完成后自动关灯</td>
+      <td><b>客户端接入</b></td>
+      <td>需经过 N1 的设备将网关和 DNS 设为 <code>192.168.2.2</code></td>
+    </tr>
+  </tbody>
+</table>
 
-![Phicomm N1](https://qna.smzdm.com/201805/03/5aeb02b7628e87053.jpg_e1080.jpg)
+<sub>注：首次连接时电脑需与 N1 处于同一网段；使用其他网段时，请先临时将电脑设为同网段地址，登录后台后修改 N1 的地址、网关和 DNS。</sub>
 
-![ImmortalWrt](https://img.shields.io/badge/ImmortalWrt-25.12.2-18181b?style=flat-square) ![Kernel](https://img.shields.io/badge/Kernel-6.12.117--flippy--95%2Bo-18181b?style=flat-square) ![Theme](https://img.shields.io/badge/Theme-Carbon_1.1.6--r1-2563eb?style=flat-square) ![Proxy](https://img.shields.io/badge/HomeProxy-sing--box-18181b?style=flat-square)
+### 内置组件
 
-[**📥 下载最新固件 Releases ↗**](../../releases)
+<table width="100%">
+  <thead>
+    <tr>
+      <th width="18%" align="left">用途</th>
+      <th width="82%" align="left">组件</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><b>代理管理</b></td>
+      <td>HomeProxy <code>26.298.29275~c84adb9</code></td>
+    </tr>
+    <tr>
+      <td><b>代理核心</b></td>
+      <td>sing-box <code>1.12.25-r1</code></td>
+    </tr>
+    <tr>
+      <td><b>系统管理</b></td>
+      <td>防火墙 · 软件包管理 · ttyd 网页终端 · autocore</td>
+    </tr>
+    <tr>
+      <td><b>诊断工具</b></td>
+      <td>iperf3 · mtr · CoreMark · htop · tcpdump · ethtool</td>
+    </tr>
+    <tr>
+      <td><b>安装维护</b></td>
+      <td>eMMC 安装 · 固件升级 · 备份与恢复 · 关机入口</td>
+    </tr>
+  </tbody>
+</table>
+
+### 安装到 eMMC
+
+> **注意**：安装会重新分区并清除 eMMC 中的原有系统、配置和数据，请提前备份并保留可用的启动 U 盘。
+
+1. 下载 `.img.gz` 固件及 `SHA256SUMS` 并校验文件完整性。
+2. 将镜像写入 U 盘，插入 N1 **靠近 HDMI 的 USB 接口**通电启动。
+3. 通过终端登录 SSH（直接登录），执行安装命令（**无需选择机型和文件系统**）：
+
+   ```sh
+   ssh root@192.168.2.2
+   emmc
+   ```
+
+4. 核对目标设备后输入 `yes`，等待安装完成。
+5. 正常关机，断电并拔出 U 盘，重新上电从 eMMC 启动（系统启动完成后指示灯自动熄灭）。
+
+### 固件升级
+
+打开 **系统 → 备份/升级**，上传本项目新版本的 `.img.gz` 固件（与写入 U 盘使用同一个文件），校验通过后确认升级，等待设备自动重启。
+
+* **保留配置（默认）**：自动保留已安装的软件、配置、密码及共享分区中的个人数据。
+* **恢复默认**：取消勾选“保留软件和配置”后将恢复新固件默认设置，重启后通过 `192.168.2.2` 重新连接。
 
 ---
 
-## 固件规格
-
-专为 **Phicomm N1（Amlogic S905D）** 定制的单网口旁路由系统。剔除 Docker、Samba、拨号组件与多设备冗余脚本，仅保留核心网络转发与代理分流能力，并将配置备份与双分区升级无缝融入原版 LuCI 界面。
-
-| 项目 | 版本与特性 |
-| :--- | :--- |
-| **系统源码** | `ImmortalWrt 25.12.2` (`armsr/armv8` · `aarch64_generic`) |
-| **内核版本** | `6.12.117-flippy-95+o` |
-| **默认主题** | `Carbon 1.1.6-r1`（很漂亮的新主题） |
-| **代理插件** | `HomeProxy 26.298.29275~c84adb9` |
-| **代理核心** | `sing-box 1.12.25-r1` |
-| **系统工具** | `autocore-arm` · `coremark` |
-| **灯光控制** | 系统启动完成后自动关灯（夜间无光污染） |
-
-## 网络拓扑与登录凭证
-
-固件默认按家庭单臂旁路由拓扑预置，开机即用，不干扰主路由正常的拨号与 DHCP 分配。
-
-| 配置项 | 默认参数 |
-| :--- | :--- |
-| **管理地址** | `http://192.168.2.2`（`255.255.255.0`） |
-| **主路由网关** | `192.168.2.1` |
-| **默认 DNS** | `192.168.2.1` |
-| **DHCP 服务** | `已关闭`（禁用 DHCPv4 / DHCPv6 / RA / NDP） |
-| **登录账号** | `root` |
-| **默认密码** | `空`（直接登录） |
-
-> **接入说明**：主路由保持正常拨号与开启 DHCP；需要走代理的设备，将网络设置中的 **网关** 与 **DNS** 手动指向 `192.168.2.2` 即可。
-
-## 首次安装（写入 eMMC）
-
-本固件内置专属的 `emmc` 刷写程序，**无需选择机型和文件系统**，一键将出厂纯净系统写入内置存储：
-
-1. **写入启动盘**：使用写盘工具将 `.img.gz` 固件刷入 U 盘，插入靠近 HDMI 的 USB 接口通电启动。
-2. **连接 SSH**：电脑连接至 `192.168.2.x` 网段，终端执行 `ssh root@192.168.2.2` 直接登录。
-3. **一键刷入 eMMC**：在终端输入以下命令，并根据提示输入 `yes` 确认：
-   ```sh
-   emmc
-   ```
-4. **拔盘启动**：等待刷写完成，执行 `poweroff` 关机，拔掉 U 盘重新通电，即可从内置 eMMC 启动。
-
-## 固件升级
-
-从 eMMC 启动后，打开 **系统 → 备份/升级**，上传本项目新版本的 `.img.gz` 固件，校验通过后确认升级，等待设备自动重启。
-
-## 致谢
-
-**OpenWrt / LuCI · ImmortalWrt · Flippy · ophub · HomeProxy · sing-box · Carbon**
-
-由 SpadesV 集成与维护，非 ImmortalWrt 官方发布的 N1 固件。项目自有脚本采用 GPL-2.0-only，第三方组件适用各自许可证。
+<div align="center">
+  <p>
+    <a href="https://github.com/openwrt/openwrt">OpenWrt / LuCI</a> ·
+    <a href="https://github.com/immortalwrt/immortalwrt">ImmortalWrt</a> ·
+    <a href="https://github.com/unifreq/openwrt_packit">Flippy</a> ·
+    <a href="https://github.com/ophub/amlogic-s9xxx-openwrt">ophub</a> ·
+    <a href="https://github.com/immortalwrt/homeproxy">HomeProxy</a> ·
+    <a href="https://github.com/SagerNet/sing-box">sing-box</a> ·
+    <a href="https://github.com/mrjoechen/luci-theme-carbon">Carbon</a>
+  </p>
+  <p>
+    <sub>由 <b>SpadesV</b> 集成与维护，非 ImmortalWrt 官方发布的 N1 固件。项目自有脚本采用 <a href="LICENSE">GPL-2.0-only</a>，第三方组件适用各自许可证。</sub>
+  </p>
+</div>
