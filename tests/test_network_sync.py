@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Exercise LAN changes with isolated command stubs; never change host networking."""
-import ipaddress
 import json
 import os
 import subprocess
@@ -45,31 +44,34 @@ a=[x for x in sys.argv[1:] if x!='-q']; op=a[0]
 if op=='show': print(json.dumps(state,sort_keys=True)); sys.exit(0)
 if op=='commit': sys.exit(0)
 key,_,value=a[1].partition('=')
+if op=='get':
+    if key not in state: sys.exit(1)
+    print(state[key]); sys.exit(0)
 if op=='delete': state.pop(key,None)
 elif op=='set': state[key]=value
-elif op=='add_list': state.setdefault(key,[]).append(value)
+elif op=='add_list':
+    if key.endswith(('.src_ip','.dest_ip')): sys.exit('fw4 NAT fields must not be lists')
+    state.setdefault(key,[]).append(value)
 else: sys.exit(1)
 p.write_text(json.dumps(state))
 ''')
-    ipcalc = tool('ipcalc', '''#!/usr/bin/env python3
-import ipaddress,sys
-n=ipaddress.ip_interface(sys.argv[1]).network
-print('NETWORK='+str(n.network_address)); print('PREFIX='+str(n.prefixlen))
-''')
     reload = tool('reload', '#!/bin/sh\necho reload >> "$TEST_RELOAD"\n')
     tool('sysctl', '#!/bin/sh\nexit 0\n')
+    nft = tool('nft', '#!/bin/sh\necho "N1 single-port IPv4 return path"\n')
     script = (project/'files/common/usr/libexec/n1/network-sync.sh').read_text()
     script=script.replace('/var/lock',str(base/'locks'))
     script=script.replace('. /lib/functions/network.sh', '. "'+str(library)+'"')
-    script=script.replace('/bin/ipcalc.sh', str(ipcalc)).replace('/etc/init.d/firewall reload',str(reload))
+    script=script.replace('/etc/init.d/firewall reload',str(reload))
     runner=tool('runner',script)
     state=base/'state'; state.write_text('{}'); reloads=base/'reloads'
     env={**os.environ,'PATH':str(base)+':'+os.environ['PATH'],'TEST_STATE':str(state),'TEST_RELOAD':str(reloads)}
-    for addresses, expected in [('192.168.2.2/24',['192.168.2.0/24']),('192.168.10.2/24',['192.168.10.0/24']),('10.20.3.2/23',['10.20.2.0/23']),('172.16.1.2/24 10.0.0.2/24',['172.16.1.0/24','10.0.0.0/24'])]:
+    for addresses in ['192.168.2.2/24','192.168.10.2/24','10.20.3.2/23','172.16.1.2/24 10.0.0.2/24']:
+        previous=reloads.read_text() if reloads.exists() else ''
         subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
+        assert reloads.read_text()==previous+'reload\n', 'LAN address changes require a firewall reload'
         data=json.loads(state.read_text())
-        assert data['firewall.n1_bypass_snat.src_ip']==expected
-        assert data['firewall.n1_bypass_snat.dest_ip']==['!'+x for x in expected]
+        assert data['firewall.n1_bypass_snat.src_ip']=='lan'
+        assert data['firewall.n1_bypass_snat.dest_ip']=='!lan'
         before=reloads.read_text()
         subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
         assert before==reloads.read_text(), 'Unchanged LAN must not reload firewall'
@@ -79,5 +81,11 @@ print('NETWORK='+str(n.network_address)); print('PREFIX='+str(n.prefixlen))
     assert json.loads(state.read_text())['firewall.n1_bypass_snat.enabled']=='0'
     workers=[subprocess.Popen(['sh',str(runner)],env={**env,'TEST_SUBNETS':'10.0.0.2/24'}) for _ in range(4)]
     assert all(worker.wait()==0 for worker in workers)
-    assert json.loads(state.read_text())['firewall.n1_bypass_snat.src_ip']==['10.0.0.0/24']
+    assert json.loads(state.read_text())['firewall.n1_bypass_snat.src_ip']=='lan'
+    # A successful reload which omitted the managed rule is still a failure.
+    saved=(base/'locks/n1-network.subnets').read_text()
+    nft.write_text('#!/bin/sh\necho "unrelated rule"\n')
+    failed=subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':'192.168.50.2/24'},capture_output=True)
+    assert failed.returncode!=0
+    assert (base/'locks/n1-network.subnets').read_text()==saved
 print('LAN subnet changes, multiple addresses, no-op and interface-down checks passed.')

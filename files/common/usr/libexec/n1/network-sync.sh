@@ -14,22 +14,15 @@ device=''
 network_get_subnets subnets lan || true
 network_get_device device lan || true
 before="$(uci -q show "$rule" || true)"
+state=/var/lock/n1-network.subnets
+previous="$(cat "$state" 2>/dev/null || true)"
 if [ -n "$subnets" ]; then
-    sources=''
-    destinations=''
-    for subnet in $subnets; do
-        calc="$(/bin/ipcalc.sh "$subnet")" || exit 1
-        network="$(printf '%s\n' "$calc" | sed -n 's/^NETWORK=//p')"
-        prefix="$(printf '%s\n' "$calc" | sed -n 's/^PREFIX=//p')"
-        [ -n "$network" ] && [ -n "$prefix" ] || exit 1
-        cidr="$network/$prefix"
-        sources="${sources:+$sources }$cidr"
-        destinations="${destinations:+$destinations }!$cidr"
-    done
+    # fw4 NAT fields are scalars. A logical network reference expands to all
+    # its prefixes, so multiple LAN addresses need no invalid UCI lists.
     uci -q delete "$rule.src_ip" || true
     uci -q delete "$rule.dest_ip" || true
-    for cidr in $sources; do uci add_list "$rule.src_ip=$cidr"; done
-    for cidr in $destinations; do uci add_list "$rule.dest_ip=$cidr"; done
+    uci set "$rule.src_ip=lan"
+    uci set "$rule.dest_ip=!lan"
     uci set "$rule.enabled=1"
 else
     uci set "$rule.enabled=0"
@@ -42,5 +35,17 @@ fi
 after="$(uci -q show "$rule" || true)"
 if [ "$before" != "$after" ]; then
     uci commit firewall
+fi
+# Reload after address changes even when the scalar network reference is
+# unchanged. Record only a successfully loaded configuration.
+if [ "$before" != "$after" ] || [ "$previous" != "$subnets" ]; then
     /etc/init.d/firewall reload
+    if [ -n "$subnets" ]; then
+        name="$(uci -q get "$rule.name" || printf '%s' 'N1 single-port IPv4 return path')"
+        if ! nft list chain inet fw4 srcnat_lan 2>/dev/null | grep -Fq -- "$name"; then
+            logger -t n1-network 'LAN NAT rule missing after firewall reload'
+            exit 1
+        fi
+    fi
+    printf '%s\n' "$subnets" > "$state"
 fi
