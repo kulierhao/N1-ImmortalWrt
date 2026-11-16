@@ -6,7 +6,7 @@
 
 基于 ImmortalWrt 稳定版，采用 Flippy 内核与镜像打包方案，为斐讯 N1 定制的单网口旁路由固件。
 
-[📥 下载固件](https://github.com/spadesv/n1-immortalwrt-native/releases)
+[📥 下载固件](https://github.com/spadesv/N1-ImmortalWrt/releases)
 
 ## 📦 固件信息
 
