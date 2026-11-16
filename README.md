@@ -3,7 +3,7 @@
 
   <h1>Phicomm N1 · ImmortalWrt</h1>
   
-  <p><em>基于 ImmortalWrt 稳定版，专为斐讯 N1 深度定制的单网口旁路由固件</em></p>
+  <p><em>基于 ImmortalWrt 稳定版，专为斐讯 N1 深度定制的旁路由固件</em></p>
 
   <a href="https://github.com/immortalwrt/immortalwrt"><img src="https://img.shields.io/badge/ImmortalWrt-25.12.2-blue.svg?style=flat-square" alt="ImmortalWrt"></a>
   <a href="https://github.com/unifreq/openwrt_packit"><img src="https://img.shields.io/badge/Kernel-6.12.117_flippy-orange.svg?style=flat-square" alt="Kernel"></a>
@@ -50,7 +50,7 @@
 
 ## 💾 刷入 eMMC
 
-> ⚠️ **警告**：安装将重新分区并**彻底清除 eMMC 中的原有系统、配置和数据**，请提前备份。安装仅使用固件出厂内容，默认保留现有底层引导。
+> ⚠️ **警告**：安装将重新分区并**彻底清除 eMMC 中的原有系统、配置和数据**，请提前备份。
 
 1. **准备镜像**：下载固件及 `SHA256SUMS`，校验 `.img.gz` 文件。
 2. **U盘引导**：使用 [Rufus](https://rufus.ie/zh/#download) 或 [balenaEtcher](https://etcher.balena.io/#download-etcher) 等工具将镜像写入 U 盘，从 U 盘启动 N1 并确认系统运行正常。
@@ -85,9 +85,16 @@
 
 ## 🙏 致谢
 
-[OpenWrt / LuCI](https://github.com/openwrt/openwrt) · [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) · [Flippy](https://github.com/unifreq/openwrt_packit) · [ophub](https://github.com/ophub/amlogic-s9xxx-openwrt) · [HomeProxy](https://github.com/immortalwrt/homeproxy) · [sing-box](https://github.com/SagerNet/sing-box) · [Carbon](https://github.com/mrjoechen/luci-theme-carbon)
-
 <div align="center">
+  <p>
+    <a href="https://github.com/openwrt/openwrt">OpenWrt / LuCI</a> · 
+    <a href="https://github.com/immortalwrt/immortalwrt">ImmortalWrt</a> · 
+    <a href="https://github.com/unifreq/openwrt_packit">Flippy</a> · 
+    <a href="https://github.com/ophub/amlogic-s9xxx-openwrt">ophub</a> · 
+    <a href="https://github.com/immortalwrt/homeproxy">HomeProxy</a> · 
+    <a href="https://github.com/SagerNet/sing-box">sing-box</a> · 
+    <a href="https://github.com/mrjoechen/luci-theme-carbon">Carbon</a>
+  </p>
   <br>
   <p>由 <b>SpadesV</b> 集成与维护，非 ImmortalWrt 官方发布。</p>
   <p><sup><em>项目自有脚本采用 <a href="LICENSE">GPL-2.0-only</a> 许可协议，第三方组件适用其各自的许可证。</em></sup></p>
