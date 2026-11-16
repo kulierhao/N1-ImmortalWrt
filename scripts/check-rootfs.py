@@ -26,7 +26,8 @@ assert release['DISTRIB_ID'] == 'ImmortalWrt'
 assert release['DISTRIB_RELEASE'] == settings['FIRMWARE_VERSION']
 required = [
     'usr/bin/sing-box', 'etc/init.d/homeproxy', 'etc/config/homeproxy',
-    'usr/libexec/n1/proxy-preset.sh', 'etc/uci-defaults/zz-spadesv-n1',
+    'usr/libexec/n1/proxy-preset.sh', 'usr/libexec/n1/network-sync.sh',
+    'etc/hotplug.d/iface/95-n1-network', 'etc/uci-defaults/zz-spadesv-n1',
     'usr/bin/n1-diagnose', 'www/cgi-bin/luci',
     'usr/share/luci/menu.d/luci-app-homeproxy.json',
     'etc/sysctl.d/99-n1-bypass.conf', 'usr/libexec/platform/packet-steering.sh',
@@ -75,7 +76,7 @@ def target_file(path):
 
 commands = ['btrfs', 'mkfs.btrfs', 'mkfs.fat', 'mkfs.ext4', 'fatlabel', 'chattr',
             'pv', 'uuidgen', 'fdisk', 'parted', 'blkid', 'lsblk', 'losetup',
-            'mount', 'umount', 'tar', 'gzip', 'md5sum', 'sha256sum',
+            'ipcalc.sh', 'mount', 'umount', 'tar', 'gzip', 'md5sum', 'sha256sum',
             'awk', 'grep', 'sed', 'find', 'dd', 'sync', 'bash', 'curl', 'poweroff']
 runtime_tools = {}
 for command in commands:

@@ -74,6 +74,7 @@ for name in ['etc/rc.local', 'etc/rc.local.orig']:
     s = rc.read_text()
     assert s.count('exit 0') == 1, f'Unknown rc.local layout: {name}'
     tail = '''# N1 platform settings; keep one shared steering policy.
++/usr/libexec/n1/network-sync.sh
 +/usr/libexec/platform/packet-steering.sh >/dev/null 2>&1
 +# End of ordinary init startup, not a proxy/Internet health indication.
 +if [ -d /sys/class/leds/n1:white:status ]; then
