@@ -121,6 +121,14 @@ printf '%s\\n' "$package_count" "$prepared_root"
     assert (prepared / 'etc/apk/repositories.d/distfeeds.list').read_text().startswith('https://new.example')
     assert (prepared / 'etc/apk/repositories.d/customfeeds.list').read_text().startswith('https://custom.example')
     assert (prepared / 'etc/apk/keys/custom.pem').exists()
+    # A same-name target-release feed must never be silently replaced.
+    conflicting_feed = image / 'etc/apk/repositories.d/customfeeds.list'
+    write(conflicting_feed, 'https://new.example/feeds\n')
+    assert run().returncode != 0
+    assert not calls.exists(), 'Feed conflict must abort before invoking APK'
+    write(conflicting_feed, 'https://custom.example/packages\n')
+    assert run().returncode == 0
+    conflicting_feed.unlink()
     for mode in ['unavailable', 'new-kmod', 'install-failure', 'broken', 'replace-core']:
         result = run(mode)
         assert result.returncode != 0, mode

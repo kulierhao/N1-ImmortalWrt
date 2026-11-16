@@ -193,6 +193,7 @@ unmount_loop_auto
         'etc/apk/keys/official.pem': 'old key',
         'etc/n1-build/apk-keys.sha256': hashlib.sha256(b'old key').hexdigest() + '  etc/apk/keys/official.pem\n',
         'etc/dropbear/authorized_keys': 'custom SSH key\n',
+        'etc/apk/repositories.d/customfeeds.list': 'https://old.example/feed\n',
         'etc/hosts': 'custom host\n',
         'etc/homeproxy/resources/direct_list.txt': 'custom rule\n',
         'etc/shadow': 'root:custom-password:1:0:99999:7:::\n',
@@ -200,7 +201,7 @@ unmount_loop_auto
         'usr/bin/old-program': 'must not migrate',
     }.items():
         write(oldroot / name, content)
-    for mode in ['clean', 'keep', 'keep-package', 'package-failure', 'owner-failure',
+    for mode in ['clean', 'keep', 'keep-package', 'keep-feed-conflict', 'package-failure', 'owner-failure',
                  'root-failure', 'fs-failure', 'boot-failure', 'delete-failure']:
         shutil.rmtree(live_boot, ignore_errors=True)
         live_boot.mkdir()
@@ -208,6 +209,11 @@ unmount_loop_auto
         for name in ['new-root', 'new-boot', 'boot-backup']:
             shutil.rmtree(stage / name, ignore_errors=True)
         reset()
+        target_feed = image_root / 'etc/apk/repositories.d/customfeeds.list'
+        if mode == 'keep-feed-conflict':
+            write(target_feed, 'https://new.example/feed\n')
+        else:
+            target_feed.unlink(missing_ok=True)
         script = mocks.replace('source "$1"', 'source "$5"') + r'''
 inactive=3; disk=fixture; root=old-root; lock=$stage/lock
 mkdir -p "$lock"
@@ -261,7 +267,7 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         result = subprocess.run(['bash', '-c', script, 'test', str(helper), str(stage),
                                  checksum(upload), str(image_root), str(runtime), str(oldroot), mode],
                                 capture_output=True, text=True, env=env)
-        if mode in ['package-failure', 'owner-failure']:
+        if mode in ['package-failure', 'owner-failure', 'keep-feed-conflict']:
             assert result.returncode != 0
             assert not (stage / 'calls').exists(), 'Preflight failure must precede formatting'
             assert (live_boot / 'old-boot').read_text() == 'original'
@@ -297,6 +303,43 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             assert 'reboot' not in calls
             assert (live_boot / 'old-boot').read_text() == 'original'
         shutil.rmtree(stage / 'lock', ignore_errors=True)
+
+    # Failed workers must clean temporary files, while preserving BOOT recovery.
+    write(stage / 'image.img', 'temporary disk image')
+    write(stage / 'prepared-root/scratch', 'temporary packages')
+    write(stage / 'new-boot/scratch', 'temporary boot files')
+    write(stage / 'boot-backup/boot.tar', 'recovery backup')
+    (stage / 'lock').mkdir(exist_ok=True)
+    cleanup = subprocess.run(['bash', '-c', '''
+source "$1"
+stage=$2
+lock=$stage/lock
+trap finish EXIT
+exit 19
+''', 'test', str(helper), str(stage)], capture_output=True, text=True)
+    assert cleanup.returncode == 19, cleanup.stderr
+    for name in ['image.img', 'prepared-root', 'new-boot', 'lock']:
+        assert not (stage / name).exists(), f'Stale upgrade scratch: {name}'
+    assert (stage / 'boot-backup/boot.tar').exists()
+    assert (stage / 'state').read_text().strip() == 'failed'
+
+    # Detach failure must keep the backing image and lock to block unsafe retry.
+    write(stage / 'image.img', 'still attached')
+    (stage / 'lock').mkdir(exist_ok=True)
+    unsafe = subprocess.run(['bash', '-c', '''
+source "$1"
+stage=$2
+lock=$stage/lock
+image_loop=/dev/loop999999
+unmount_loop_auto() { return 1; }
+trap finish EXIT
+exit 0
+''', 'test', str(helper), str(stage)], capture_output=True, text=True)
+    assert unsafe.returncode != 0
+    assert (stage / 'image.img').exists()
+    assert (stage / 'lock').is_dir()
+    (stage / 'image.img').unlink()
+    (stage / 'lock').rmdir()
 
     fixture = work / 'layout'
     for name, content in {

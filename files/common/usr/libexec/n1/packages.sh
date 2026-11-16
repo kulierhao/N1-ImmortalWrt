@@ -81,8 +81,14 @@ n1_prepare_packages() {
         [[ -f "$file" ]] || continue
         name=${file##*/}
         [[ "$name" != distfeeds.list ]] || continue
-        if [[ -f "$image/etc/apk/repositories.d/$name" ]] && cmp -s "$file" "$image/etc/apk/repositories.d/$name"; then continue; fi
-        cp "$file" "$root/etc/apk/repositories.d/$name"
+        [[ ! -L "$file" ]] || die "软件源不能使用符号链接：$name"
+        if [[ -e "$root/etc/apk/repositories.d/$name" || -L "$root/etc/apk/repositories.d/$name" ]]; then
+            [[ ! -L "$root/etc/apk/repositories.d/$name" ]] || die "新版软件源是符号链接：$name"
+            cmp -s "$file" "$root/etc/apk/repositories.d/$name" ||
+                die "软件源同名冲突：$name；请先检查自定义软件源"
+            continue
+        fi
+        cp -- "$file" "$root/etc/apk/repositories.d/$name"
     done
     for file in "$live"/etc/apk/keys/*; do
         [[ -f "$file" ]] || continue

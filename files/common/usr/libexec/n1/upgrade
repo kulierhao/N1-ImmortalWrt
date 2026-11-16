@@ -209,6 +209,14 @@ preserve() {
                 etc/modules*|etc/modprobe.d*|bin*|sbin*|lib*|usr/bin*|usr/sbin*|usr/libexec/n1*|\
                 boot*|dev*|proc*|sys*|tmp*|var*) continue ;;
             esac
+            if [[ "$file" == etc/apk/repositories.d/* ]]; then
+                [[ ! -L "/$file" && ! -L "$account_root/$file" ]] ||
+                    die "软件源符号链接不受支持：$file"
+                if [[ -e "$account_root/$file" ]]; then
+                    cmp -s "/$file" "$account_root/$file" ||
+                        die "软件源同名冲突：$file；升级前请检查软件源"
+                fi
+            fi
             if [[ "$file" == etc/apk/keys/* ]] && n1_is_base_key / "$file"; then continue; fi
             if [[ "$file" == etc/apk/keys/* && -f "$account_root/$file" ]]; then
                 cmp -s "/$file" "$account_root/$file" || die "软件源密钥冲突：$file"
@@ -359,14 +367,29 @@ EOF
     /sbin/reboot
 }
 finish() {
-    local result=$?
+    local result=$? cleanup_ok=1
     trap - EXIT
     set +e
-    if [[ "$root_mounted" == 1 ]]; then umount "$stage/new-root"; fi
-    close_image
-    rm -f "$stage/settings.tar.gz" "$stage/root.shadow"
-    if [[ $result != 0 ]]; then echo failed >"$stage/state"; fi
-    rmdir "$lock" 2>/dev/null
+    if [[ "$root_mounted" == 1 ]]; then
+        umount "$stage/new-root" || cleanup_ok=0
+    fi
+    # Never erase the backing file of a loop device that might still be mounted.
+    if close_image; then
+        rm -f -- "$stage/image.img" || cleanup_ok=0
+    else
+        cleanup_ok=0
+    fi
+    rm -rf -- "$stage/prepared-root" "$stage/new-boot" || cleanup_ok=0
+    rm -f -- "$stage/settings.tar.gz" "$stage/root.shadow" || cleanup_ok=0
+    if [[ $result != 0 || $cleanup_ok != 1 ]]; then
+        echo failed >"$stage/state"
+    fi
+    if [[ $cleanup_ok == 1 ]]; then
+        rmdir "$lock" 2>/dev/null
+    else
+        echo '升级挂载或临时文件清理失败，已锁定升级入口，请先检查共享分区' >&2
+        [[ $result != 0 ]] || result=1
+    fi
     exit "$result"
 }
 
