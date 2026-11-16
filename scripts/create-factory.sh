@@ -7,6 +7,8 @@ boot=$(realpath "${2:?boot directory}")
 [[ "$root" != / && "$boot" != / ]]
 factory="$root/.factory"
 mkdir -p "$factory"
+# Flippy removes an empty /opt; installation and package staging expect it.
+mkdir -p "$root/opt"
 # Only immutable system content: no mounts, snapshots, logs or installer backups.
 tar --numeric-owner \
     --exclude='etc/dropbear/dropbear_*_host_key' \

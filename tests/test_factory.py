@@ -10,7 +10,8 @@ from pathlib import Path
 project=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)/'root';boot=Path(tmp)/'boot';root.mkdir();boot.mkdir()
-    for name in ['root','etc','bin','sbin','lib','opt','usr','www']:(root/name).mkdir()
+    # Match Flippy's trimmed rootfs, where an unused /opt is absent.
+    for name in ['root','etc','bin','sbin','lib','usr','www']:(root/name).mkdir()
     files=['usr/bin/sing-box','usr/sbin/emmc','usr/sbin/n1-install','sbin/firstboot',
            'etc/init.d/n1-hardware','usr/libexec/n1/network-sync.sh','lib/modules/test/kernel/example.ko',
            'usr/libexec/n1/upgrade','usr/libexec/n1/backup','usr/libexec/n1/packages.sh',
@@ -29,6 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with tarfile.open(factory/'rootfs.tar.gz') as archive:
         names=archive.getnames()
         assert 'usr/bin/sing-box' in names
+        assert 'opt' in names and (root/'opt').is_dir()
         assert 'etc/uhttpd.key' not in names
         assert not any(n.startswith('.factory') for n in names)
     subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=factory,check=True,stdout=subprocess.DEVNULL)
