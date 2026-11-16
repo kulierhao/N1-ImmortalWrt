@@ -43,4 +43,23 @@ s = s.replace(old, '''        tar tzf "${BACKUP_FILE}" >/dev/null || error_msg "
             || error_msg "恢复失败，已停止自动重启"
         sync || error_msg "恢复同步失败，已停止自动重启"
 ''')
+# An explicitly uploaded archive takes priority over an older data-partition copy.
+old = '''    [ -f "/tmp/upload/${BACKUP_NAME}" ] && mv -f "/tmp/upload/${BACKUP_NAME}" ${BACKUP_FILE}
+    [ -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ] && mv -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ${BACKUP_FILE}
+'''
+assert s.count(old) == 1
+s = s.replace(old, '''    if [ -f "/tmp/upload/${BACKUP_NAME}" ]; then
+        mv -f "/tmp/upload/${BACKUP_NAME}" "$BACKUP_FILE" || error_msg "上传备份保存失败"
+    elif [ -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ]; then
+        mv -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" "$BACKUP_FILE" || error_msg "备份读取失败"
+    fi
+''')
+old = '        sleep 3\n        reboot\n        exit 0\n'
+assert s.count(old) == 1
+s = s.replace(old, '''        if [[ "${N1_BACKUP_NO_REBOOT:-0}" != 1 ]]; then
+            sleep 3
+            reboot
+        fi
+        exit 0
+''')
 p.write_text(s)

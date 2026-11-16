@@ -46,4 +46,13 @@ with tempfile.TemporaryDirectory() as temp:
     check(False)
     archive("./etc/config/escape", tarfile.LNKTYPE, "../../../../outside")
     check(False)
+    # The wrapper must return backend errors without scheduling a reboot.
+    backend = base / 'vendor-backup'
+    backend.write_text('#!/bin/sh\n[ "$N1_BACKUP_NO_REBOOT" = 1 ] || exit 9\nexit 7\n')
+    backend.chmod(0o755)
+    helper.write_text(source.replace('/usr/sbin/openwrt-backup', str(backend))
+                      .replace('/tmp/upload', str(base / 'upload')))
+    archive('etc/config/network')
+    result = subprocess.run([str(helper), 'restore'], capture_output=True, text=True)
+    assert result.returncode == 7, result.stderr
 print("N1 backup preflight: safe archive, traversal, absolute paths and links passed.")

@@ -21,6 +21,7 @@ def integrate_view(source):
     source = replace_between(source, "\nconst callSystemValidateFirmwareImage", "\nconst mapdata =", "\n")
     source = replace_between(source, "\thandleBackup(ev) {", "\thandleFirstboot(ev) {", '''
 \thandleBackup(ev) {
+\t\tconst container = ev.currentTarget.parentNode;
 \t\treturn fs.exec('/usr/libexec/n1/backup', [ 'create' ]).then(function(res) {
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || _('Backup failed'));
@@ -33,7 +34,7 @@ def integrate_view(source):
 \t\t\t\tE('input', { type: 'hidden', name: 'path', value: '/.reserved/openwrt_config.tar.gz' }),
 \t\t\t\tE('input', { type: 'hidden', name: 'filename', value: 'N1-config.tar.gz' })
 \t\t\t]);
-\t\t\tev.currentTarget.parentNode.appendChild(form);
+\t\t\tcontainer.appendChild(form);
 \t\t\tform.submit();
 \t\t\tform.parentNode.removeChild(form);
 \t\t}).catch(function(e) {
@@ -67,9 +68,14 @@ def integrate_view(source):
 \t\tui.showModal(_('Restoring configuration…'), [
 \t\t\tE('p', { 'class': 'spinning' }, _('Device will reboot after restoration.'))
 \t\t]);
-\t\tfs.exec('/usr/libexec/n1/backup', [ 'restore' ])
-\t\t\t.catch(function(e) { ui.addNotification(null, E('p', {}, String(e))); });
-\t\tui.awaitReconnect(window.location.host, '192.168.2.2');
+\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'restore' ]).then(function(res) {
+\t\t\tif (res.code != 0)
+\t\t\t\tthrow new Error(res.stderr || res.stdout || _('Restore failed'));
+\t\t\tui.awaitReconnect(window.location.host, '192.168.2.2');
+\t\t}).catch(function(e) {
+\t\t\tui.hideModal();
+\t\t\tui.addNotification(null, E('p', {}, String(e)));
+\t\t});
 \t},
 ''')
     source = replace_between(source, "\thandleBlock(", "\thandleBackupList(ev)", "")
@@ -162,6 +168,8 @@ def integrate_acl(data):
     group = data["luci-mod-system-flash"]
     read, write = group["read"], group["write"]
     read["cgi-io"] = ["download"]
+    read["file"]["/.reserved/openwrt_config.tar.gz"] = ["read"]
+    read["file"]["/etc/amlogic_backup_list.conf"] = ["read"]
     for path in list(read["file"]):
         if path.startswith("/sbin/sysupgrade") or path == "/lib/upgrade/platform.sh":
             del read["file"][path]

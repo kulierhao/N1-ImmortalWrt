@@ -84,6 +84,22 @@ else: sys.exit(1)
         assert (live/name).read_text()=='new system'
     assert not (live/'usr/bin/old').exists()
     (base/'reboot').unlink()
+    # LuCI receives a completed restore result before scheduling its own reboot.
+    r=subprocess.run(['bash','-c',runner],env={**settings,'N1_BACKUP_NO_REBOOT':'1'},capture_output=True,text=True)
+    assert r.returncode==0,r.stderr
+    assert not (base/'reboot').exists()
+    # A checked upload must win over an older archive found on the data partition.
+    uploaded=base/'no-upload';uploaded.mkdir()
+    data_partition=base/'no-mount/mmcblk2p4';data_partition.mkdir(parents=True)
+    for location, value in [(uploaded,'uploaded'),(data_partition,'stale')]:
+        with tarfile.open(location/'openwrt_config.tar.gz','w:gz') as archive:
+            data=value.encode();member=tarfile.TarInfo('./etc/config/network');member.size=len(data)
+            archive.addfile(member,io.BytesIO(data))
+    r=subprocess.run(['bash','-c',runner],env={**settings,'N1_BACKUP_NO_REBOOT':'1','BACKUP_NAME':'openwrt_config.tar.gz'},capture_output=True,text=True)
+    assert r.returncode==0,r.stderr
+    assert (live/'etc/config/network').read_text()=='uploaded'
+    assert (data_partition/'openwrt_config.tar.gz').exists()
+    (data_partition/'openwrt_config.tar.gz').unlink()
     (backup/'config.tar.gz').write_bytes(b'corrupt')
     r=subprocess.run(['bash','-c',runner],env=settings,capture_output=True,text=True)
     assert r.returncode!=0 and not (base/'reboot').exists()
