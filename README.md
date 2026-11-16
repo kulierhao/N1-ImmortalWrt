@@ -88,4 +88,4 @@ emmc
 
 [OpenWrt / LuCI](https://github.com/openwrt/openwrt) · [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) · [Flippy](https://github.com/unifreq/openwrt_packit) · [ophub](https://github.com/ophub/amlogic-s9xxx-openwrt) · [HomeProxy](https://github.com/immortalwrt/homeproxy) · [sing-box](https://github.com/SagerNet/sing-box) · [Argon](https://github.com/jerrykuku/luci-theme-argon)
 
-由 **SpadesV** 集成与维护，非 ImmortalWrt 官方发布的 N1 固件。项目自有脚本采用 [GPL-2.0-only](LICENSE)，第三方组件适用各自许可证。版权说明见 [NOTICE](NOTICE)。
+由 **SpadesV** 集成与维护，非 ImmortalWrt 官方发布的 N1 固件。项目自有脚本采用 [GPL-2.0-only](LICENSE)，第三方组件适用各自许可证。
