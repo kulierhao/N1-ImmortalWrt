@@ -37,7 +37,7 @@ required = [
     'www/luci-static/resources/view/ttyd/term.js', 'bin/coremark', 'etc/coremark.sh',
     'sbin/cpuinfo', 'usr/share/rpcd/ucode/luci',
     'www/luci-static/resources/view/status/include/10_system.js',
-    'etc/init.d/n1-hardware', 'usr/sbin/n1-install',
+    'etc/init.d/n1-hardware', 'usr/sbin/n1-install', 'usr/sbin/emmc',
     'usr/share/luci/menu.d/n1-poweroff.json', 'usr/share/rpcd/acl.d/n1-poweroff.json',
     'www/luci-static/resources/view/system/n1-poweroff.js',
 ]

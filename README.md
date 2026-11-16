@@ -51,16 +51,16 @@ CPU 使用 schedutil，范围 1.0–1.512 GHz。白灯在启动时点亮，启�
 
 ```sh
 ssh root@192.168.2.2
-n1-install
+emmc
 ```
 
-4. 核对提示后输入 `ERASE`。脚本固定选择 N1 和 Btrfs，无需选择机型或共享分区类型，不安装 Docker 或 AdGuardHome。默认保留现有底层引导。
+4. 核对提示后输入 `yes`。脚本固定选择 N1 和 Btrfs，无需选择机型或共享分区类型，不安装 Docker 或 AdGuardHome。默认保留现有底层引导。
 5. 安装成功后正常关机，断电并移除 U 盘，再上电验证 eMMC 启动。
 
 | 命令 | 配置处理 |
 | --- | --- |
-| `n1-install` | 迁移 U 盘当前密码与配置 |
-| `n1-install --fresh` | 使用出厂配置，root 密码恢复为空 |
+| `emmc` | 迁移 U 盘当前密码与配置 |
+| `emmc --fresh` | 使用出厂配置，root 密码恢复为空 |
 
 `--vendor-bootloader` 会额外写入随附厂商引导，通常无需使用。保留可用启动 U 盘与独立备份。安装会清除全部 eMMC 分区数据，包括共享分区。
 

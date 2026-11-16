@@ -8,7 +8,7 @@ for option in "$@"; do
     case "$option" in
         --fresh) mode=fresh ;;
         --vendor-bootloader) vendor=1 ;;
-        *) echo 'Usage: n1-install [--fresh] [--vendor-bootloader]' >&2; exit 1 ;;
+        *) echo 'Usage: emmc [--fresh] [--vendor-bootloader]' >&2; exit 1 ;;
     esac
 done
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root.' >&2; exit 1; }
@@ -35,9 +35,9 @@ else
     echo 'The existing eMMC bootloader will be preserved.'
 fi
 echo 'This erases the internal eMMC system partitions. Back up existing data first.'
-printf 'Type ERASE to install: '
+printf 'Type yes to install: '
 read -r answer
-[ "$answer" = ERASE ] || exit 1
+[ "$answer" = yes ] || exit 1
 export N1_INSTALL_MODE="$mode" N1_WRITE_VENDOR_BOOTLOADER="$vendor"
 # Force a new boot-area backup for this installation, avoiding a stale USB backup.
 if [ -f /root/BackupOldBootloader.img ]; then

@@ -34,7 +34,7 @@ btrfs property get -ts "$root/.snapshots/etc-000" ro | grep -qx 'ro=true'
 [[ -f "$temp/boot/config-$KERNEL_RELEASE" ]]
 grep -q "DISTRIB_RELEASE='$FIRMWARE_VERSION'" "$root/etc/openwrt_release"
 for file in "etc/init.d/$PROXY_SERVICE" www/cgi-bin/luci etc/uci-defaults/zz-spadesv-n1 usr/libexec/n1/proxy-preset.sh \
-    etc/init.d/n1-hardware usr/sbin/n1-install usr/sbin/openwrt-install-amlogic; do
+    etc/init.d/n1-hardware usr/sbin/n1-install usr/sbin/emmc usr/sbin/openwrt-install-amlogic; do
     [[ -x "$root/$file" && $(stat -c %u:%g "$root/$file") == 0:0 ]]
 done
 modules=(nft_tproxy nft_socket nf_tproxy_ipv4 nf_socket_ipv4 tun
