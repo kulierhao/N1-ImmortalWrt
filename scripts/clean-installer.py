@@ -110,7 +110,7 @@ n1_unmount_target
 sync || error_msg "最终写入同步失败"
 btrfs device stats -c /mnt/${EMMC_NAME}p4 || error_msg "共享分区存在文件系统错误"
 umount /mnt/${EMMC_NAME}p4 || error_msg "共享分区卸载失败"
-echo "安装完成。请正常关机，断电并移除 U 盘后，再重新上电。"''')
+echo "安装完成。请执行 poweroff 关机，等待系统停止后断电，移除 U 盘，再重新上电。"''')
     source = source.replace('        umount -f /mnt/${EMMC_NAME}p1\n', '        umount /mnt/${EMMC_NAME}p1 || error_msg "启动分区卸载失败"\n')
     source = source.replace('        umount -f /mnt/${EMMC_NAME}p2\n', '        umount /mnt/${EMMC_NAME}p2 || error_msg "根分区卸载失败"\n')
     assert 'docker' not in source.lower() and 'adguard' not in source.lower()
