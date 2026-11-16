@@ -53,7 +53,7 @@ printf 'N1_SYSTEM=%s\n' "$N1_SYSTEM" >> "$ib/files/etc/n1-build/build.env"
 git -C "$project" rev-parse HEAD > "$ib/files/etc/n1-build/source-commit" 2>/dev/null || printf 'local-uncommitted\n' > "$ib/files/etc/n1-build/source-commit"
 chmod 0755 "$ib/files/etc/uci-defaults/zz-spadesv-n1" "$ib/files/usr/bin/n1-diagnose" "$ib/files/usr/libexec/n1/proxy-preset.sh"
 
-# Produce rootfs archives only. N1 images are made separately by Ophub.
+# Produce rootfs archives only. N1 images are made separately by Flippy packit.
 sed -i -E \
     -e 's/^CONFIG_TARGET_ROOTFS_(CPIOGZ|EXT4FS|SQUASHFS)=y/# CONFIG_TARGET_ROOTFS_\1 is not set/' \
     -e 's/^CONFIG_TARGET_IMAGES_GZIP=y/# CONFIG_TARGET_IMAGES_GZIP is not set/' "$ib/.config"
@@ -122,7 +122,7 @@ elif ! grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"; then
 fi
 grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 
-# Ophub reads these official source identifiers to label its image correctly.
+# Retain official source identifiers for provenance.
 sed -i -E '/^DISTRIB_(SOURCEREPO|SOURCECODE|SOURCEBRANCH)=/d' "$tree/etc/openwrt_release"
 cat >> "$tree/etc/openwrt_release" <<EOF2
 DISTRIB_SOURCEREPO='$SOURCE_REPOSITORY'
@@ -131,11 +131,11 @@ DISTRIB_SOURCEBRANCH='$FIRMWARE_VERSION'
 EOF2
 
 # Generic official .ko files are used only during dependency resolution.
-# Ophub replaces /lib/modules with matching N1 modules at packaging time.
+# Flippy replaces /lib/modules with matching N1 modules at packaging time.
 # Disable the generic kmods feed on the device to prevent later installation
-# of an official armsr module into the different Ophub runtime kernel.
+# of an official armsr module into the different Flippy runtime kernel.
 while IFS= read -r -d '' feed; do
-    sed -i '\|^[^#].*/kmods/|s|^|# Disabled on N1 (Ophub runtime kernel): |' "$feed"
+    sed -i '\|^[^#].*/kmods/|s|^|# Disabled on N1 (Flippy runtime kernel): |' "$feed"
 done < <(find "$tree/etc/apk" -type f \( -name '*.list' -o -name '*.conf' \) -print0)
 
 cp "$ib/.config" "$output/imagebuilder.config"

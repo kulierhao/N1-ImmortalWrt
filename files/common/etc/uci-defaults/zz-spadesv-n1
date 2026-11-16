@@ -1,10 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Run after distribution/Ophub defaults. This is a first-boot preset, not a
+# Run after distribution defaults. This is a first-boot preset, not a
 # periodic override: later LuCI changes are retained.
 set -e
 . /etc/n1-build/build.env
 
+uci -q get network.globals >/dev/null || uci set network.globals=globals
+uci -q get network.lan >/dev/null || uci set network.lan=interface
 uci -q batch <<'UCI'
 set system.@system[0].hostname=''
 set system.@system[0].zonename='Asia/Shanghai'
@@ -17,8 +19,22 @@ set network.lan.gateway='192.168.2.1'
 UCI
 uci -q delete network.lan.dns || true
 uci add_list network.lan.dns='192.168.2.1'
-# Preserve Ophub's hardware/bridge assignment. Remove unused WAN logical
-# interfaces, without changing the physical interface name.
+# N1 uses eth0 (net.ifnames=0). Establish the bridge explicitly: armsr is generic.
+bridge=''
+for section in $(uci show network | sed -n 's/^network\.\([^=]*\)=device$/\1/p'); do
+    [ "$(uci -q get "network.$section.name")" = br-lan ] && bridge="$section" && break
+done
+if [ -z "$bridge" ]; then
+    bridge=n1_lan_bridge
+    uci set "network.$bridge=device"
+fi
+uci set "network.$bridge.name=br-lan"
+uci set "network.$bridge.type=bridge"
+uci -q delete "network.$bridge.ports" || true
+uci add_list "network.$bridge.ports=eth0"
+uci set network.lan.device='br-lan'
+uci -q delete network.lan.ifname || true
+# Remove unused WAN logical interfaces.
 uci -q delete network.wan || true
 uci -q delete network.wan6 || true
 uci -q delete network.globals.ula_prefix || true

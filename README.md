@@ -8,7 +8,7 @@
 | --- | --- |
 | 系统 | ImmortalWrt 25.12.2，官方 armsr/armv8 ImageBuilder |
 | 内核 | Flippy `6.12.117-flippy-95+o`，保留真实版本标识 |
-| 镜像打包 | Ophub 工具，固定提交及底层依赖版本 |
+| 镜像打包 | Flippy openwrt_packit，固定提交与 N1 专用入口 |
 | 管理界面 | 原有 LuCI + Argon 3.1.4，保留 Bootstrap 可选 |
 | 代理 | HomeProxy + sing-box 1.12.25-r1 |
 | 其他 | 中文 LuCI/终端、CoreMark、htop、tcpdump、ethtool 和安装恢复工具 |
@@ -43,9 +43,21 @@
 n1-install
 ```
 
-该命令检查 N1 型号、USB 根分区和唯一 eMMC，要求输入 `ERASE`，然后固定选择 N1 和 Btrfs，调用已有安装脚本。**将清除 eMMC 原数据；首次尚待实机验证。** 不默认切换为主线 U-Boot，但上游安装脚本会在配套文件存在时写入 N1 的厂商 U-Boot，不能理解为完全不修改引导区。
+该命令检查 N1 型号、USB 根分区和唯一 eMMC，要求输入 `ERASE`，然后固定选择 N1 和 Btrfs，调用固定版本的 Flippy 安装脚本。**将清除 eMMC 原系统数据；首次尚待实机验证。** 默认保留现有 eMMC 底层引导。
 
-安装脚本中的 Docker 配置生成、启动链接、数据目录，以及 AdGuardHome 链接和数据目录均已移除；没有安装这两个软件。保留原有分区、引导处理、系统复制、UUID/fstab 修正和初始快照流程。构建后会检查安装脚本中不再含这些附加操作。
+普通安装会继承 U 盘的密码和配置。这是当前系统迁移，不是初始化遗漏。
+
+若希望安装后回到本固件出厂配置、重新设置密码：
+
+```sh
+n1-install --fresh
+```
+
+此模式使用只读出厂 `/etc` 快照，不复制 U 盘用户密码、配置或 root 私有历史；安装器仍会生成 eMMC 对应的 UUID/fstab。管理员密码需重新设置。
+
+通常无需重刷底层引导。确需在安装时写入随附的 N1 厂商引导，可显式增加 `--vendor-bootloader`，它会要求同一次清除确认并先备份现有引导区。当前 Flippy 与旧固定 Ophub 的两份 N1 引导候选文件逐字节相同；不能把重写同一文件当成更换了一套不同引导。
+
+首次扩容、安装和升级脚本中的 Docker/AdGuardHome 附加配置均已去掉。保留分区、系统复制、UUID/fstab 与快照流程。
 
 LuCI 的“系统 → 关机”提供关机入口。N1 关机后可能仍有供电，需确认系统停止后再断电。
 
@@ -62,8 +74,11 @@ armsr 下 CPU 温度与频率由 cpuinfo 合并输出；`/sbin/tempinfo` 并非�
 - 系统：https://github.com/immortalwrt/immortalwrt
 - Flippy 内核源码：https://github.com/unifreq/linux-6.12.y
 - Flippy 配套产物分发：https://github.com/ophub/kernel/releases/tag/kernel_flippy
-- 镜像打包：https://github.com/ophub/amlogic-s9xxx-openwrt
-- 安装维护脚本：https://github.com/ophub/luci-app-amlogic
+- 镜像打包：https://github.com/unifreq/openwrt_packit
+- 安装维护脚本：Flippy 仓库随附版本（与 Ophub 共享成果）
+- Btrfs 恢复辅助程序：保留文件内 Ophub 来源与许可
 - 本项目基于 spadesv/n1-openwrt-immortalwrt 的固定基线提交 `8b2062c4384be6e3e049e9d27a9744c64416d5a3` 定制。
 
 保留上游许可证和必要来源信息。v0.1 保守保留底层维护依赖，不以极限精简为目标。软件包见 `config/common.packages` 与 `config/immortalwrt/packages.txt`，版本及 SHA256 见配置文件。
+
+构建前检查、已知边界与引导比对见 [构建审查](docs/BUILD_REVIEW.md)。

@@ -43,9 +43,9 @@ with tarfile.open(fileobj=io.BytesIO(data[f'modules-{release}.tar.gz'])) as mods
             assert f'vermagic={release} '.encode() in payload, f'Wrong vermagic: {module}'
     # Btrfs is needed for ROOTFS, the automatic USB expansion and eMMC install.
     btrfs_mode = config.get('CONFIG_BTRFS_FS')
-    assert btrfs_mode in ('y', 'm'), 'Pinned Ophub kernel lacks Btrfs support'
+    assert btrfs_mode in ('y', 'm'), 'Pinned Flippy kernel lacks Btrfs support'
     if btrfs_mode == 'm':
-        assert 'btrfs' in members, 'Pinned Ophub kernel lacks btrfs.ko'
+        assert 'btrfs' in members, 'Pinned Flippy kernel lacks btrfs.ko'
         payload = mods.extractfile(members['btrfs']).read()
         assert f'vermagic={release} '.encode() in payload, 'Wrong Btrfs module vermagic'
 for symbol in ['CONFIG_IP_MULTIPLE_TABLES', 'CONFIG_INET_DIAG']:

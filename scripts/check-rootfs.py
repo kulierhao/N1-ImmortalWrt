@@ -84,6 +84,8 @@ for command in commands:
     found = next((p for p in candidates if p and p.stat().st_mode & 0o111), None)
     assert found, f'Missing runtime executable: {command}'
     runtime_tools[command] = str(found.relative_to(root))
+assert any(target_file(root / folder / 'libz.so.1') for folder in ('lib', 'usr/lib')), \
+    'zlib required by bundled module tools'
 assert 'hostname:string:ImmortalWrt' in (root / 'etc/init.d/system').read_text()
 # IRQ helper still needs Perl; do not remove dependencies merely because SSH is simplified.
 for module in ['strict.pm', 'utf8.pm', 'Time/HiRes.pm', 'XSLoader.pm']:

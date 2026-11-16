@@ -32,30 +32,33 @@ jobs:
         run: |
           bash scripts/check-source.sh
           source scripts/lib.sh
-          echo "ophub_commit=$OPHUB_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
 
       - name: 准备构建环境
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential btrfs-progs dosfstools parted \
-            util-linux uuid-runtime zstd qemu-utils genisoimage squashfs-tools \
+            util-linux uuid-runtime zstd qemu-utils qemu-user genisoimage squashfs-tools \
             rsync curl jq python3 python3-yaml unzip tar gzip file binutils \
-            openssl fakeroot gawk gettext libncurses-dev libssl-dev \
+            openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
             xsltproc bzip2 xz-utils p7zip-full u-boot-tools
-
-      - name: 构建 ImmortalWrt 根文件系统
-        run: bash scripts/build-rootfs.sh
 
       - name: 检出固定版本的成熟打包工具
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ophub/amlogic-s9xxx-openwrt
-          ref: ${{ steps.config.outputs.ophub_commit }}
-          path: .work/ophub
+          repository: unifreq/openwrt_packit
+          ref: ${{ steps.config.outputs.packit_commit }}
+          path: .work/flippy
           persist-credentials: false
 
+      - name: 检查安装模式与引导默认行为
+        run: python3 tests/test_install_modes.py .work/flippy/files/openwrt-install-amlogic
+
+      - name: 构建 ImmortalWrt 根文件系统
+        run: bash scripts/build-rootfs.sh
+
       - name: 使用 Flippy 配套内核打包并审计 N1 镜像
-        run: bash scripts/package-n1.sh .work/ophub
+        run: bash scripts/package-n1.sh .work/flippy
 
       - name: 保存固件与构建记录
         if: always()

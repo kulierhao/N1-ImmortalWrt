@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Use the same policy for netifd reloads and Ophub startup.
+# Use the same policy for netifd reloads and rc.local startup.
 mode="${1:-$(uci -q get network.globals.packet_steering)}"
 mode="${mode:-1}"
 

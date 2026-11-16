@@ -11,6 +11,7 @@ dnsmasq-full
 firewall4
 kmod-nft-offload
 nftables-json
+zlib
 ip-full
 kmod-tun
 ca-bundle
@@ -43,7 +44,7 @@ perlbase-utf8
 perlbase-time
 perlbase-xsloader
 perlbase-file
-# N1 uses Ophub image replacement, not official generic sysupgrade/ASU.
+# N1 uses Flippy image replacement, not official generic sysupgrade/ASU.
 -luci-app-attendedsysupgrade
 -attendedsysupgrade-common
 # No dial-up interface is used by this dedicated bypass router.

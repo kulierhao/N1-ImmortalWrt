@@ -27,13 +27,14 @@ if ! mount -t btrfs -o ro,rescue=nologreplay,subvolid=5 "${loop}p2" "$temp/root"
 fi
 mount -o ro "${loop}p1" "$temp/boot"
 root="$temp/root"
-# Ophub firstboot recovery requires this initial read-only Btrfs snapshot.
+# Btrfs firstboot recovery requires this initial read-only Btrfs snapshot.
 btrfs subvolume list "$root" | grep -Eq 'path \.snapshots/etc-000$'
 btrfs property get -ts "$root/.snapshots/etc-000" ro | grep -qx 'ro=true'
 [[ -d "$root/lib/modules/$KERNEL_RELEASE" ]]
 [[ -f "$temp/boot/config-$KERNEL_RELEASE" ]]
 grep -q "DISTRIB_RELEASE='$FIRMWARE_VERSION'" "$root/etc/openwrt_release"
-for file in "etc/init.d/$PROXY_SERVICE" www/cgi-bin/luci etc/uci-defaults/zz-spadesv-n1 usr/libexec/n1/proxy-preset.sh; do
+for file in "etc/init.d/$PROXY_SERVICE" www/cgi-bin/luci etc/uci-defaults/zz-spadesv-n1 usr/libexec/n1/proxy-preset.sh \
+    etc/init.d/n1-hardware usr/sbin/n1-install usr/sbin/openwrt-install-amlogic; do
     [[ -x "$root/$file" && $(stat -c %u:%g "$root/$file") == 0:0 ]]
 done
 modules=(nft_tproxy nft_socket nf_tproxy_ipv4 nf_socket_ipv4 tun
@@ -42,7 +43,7 @@ for module in "${modules[@]}"; do
     found=$(find "$root/lib/modules/$KERNEL_RELEASE/kernel" -type f -name "$module.ko" -print -quit)
     [[ -n "$found" ]]
 done
-# Do not ship generic ImageBuilder kernel modules beside the pinned Ophub tree.
+# Do not ship generic ImageBuilder kernel modules beside the pinned Flippy tree.
 mapfile -t module_releases < <(find "$root/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
 [[ ${#module_releases[@]} -eq 1 && ${module_releases[0]} == "$KERNEL_RELEASE" ]]
 grep -Eq '^CONFIG_BTRFS_FS=[ym]$' "$temp/boot/config-$KERNEL_RELEASE"
@@ -64,10 +65,14 @@ for script in usr/sbin/openwrt-install-amlogic usr/sbin/openwrt-update-amlogic \
     bash -n "$root/$script"
 done
 # No optional application provisioning may remain in the eMMC installer.
-if grep -Eiq 'docker|adguard' "$root/usr/sbin/openwrt-install-amlogic"; then
+if grep -Eiq 'docker|adguard' "$root/usr/sbin/openwrt-install-amlogic" \
+    "$root/usr/sbin/openwrt-update-amlogic" "$root/etc/first_run.sh"; then
     echo 'Unwanted application setup remains in eMMC installer' >&2
     exit 1
 fi
+# Execute version queries only under userspace emulation, never target disk tools.
+qemu-aarch64 -L "$root" "$root/sbin/kmod" --version > "$project/dist/kmod-version.txt"
+qemu-aarch64 -L "$root" "$root/usr/bin/sing-box" version > "$project/dist/sing-box-version.txt"
 [[ -s "$temp/boot/dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb" ]]
 [[ -s "$temp/boot/u-boot-n1.bin" ]]
 [[ $(stat -c %s "$root/lib/u-boot/u-boot-2015-phicomm-n1.bin") == 4194304 ]]
@@ -78,11 +83,7 @@ backup_paths=(etc/homeproxy/certs/ etc/homeproxy/ruleset/
 for path in "${backup_paths[@]}"; do
     grep -Fxq "./$path" "$root/etc/amlogic_backup_list.conf"
 done
-grep -Fq '(/usr/libexec/platform/packet-steering.sh >/dev/null 2>&1) &' "$root/etc/custom_service/start_service.sh"
-if grep -Fq '(perl /usr/sbin/balethirq.pl >/dev/null 2>&1) &' "$root/etc/custom_service/start_service.sh"; then
-    echo 'Old independent network steering entry remains' >&2
-    exit 1
-fi
+grep -Fxq '/usr/libexec/platform/packet-steering.sh >/dev/null 2>&1' "$root/etc/rc.local"
 # Presentation and hardware defaults were finalized before the etc snapshot.
 [[ ! -e "$root/etc/profile.d/30-sysinfo.sh" ]]
 [[ ! -e "$root/usr/share/luci/menu.d/luci-app-amlogic.json" ]]
@@ -90,17 +91,18 @@ fi
 [[ -x "$root/usr/sbin/n1-install" && -x "$root/etc/init.d/n1-hardware" ]]
 cmp "$project/files/common/etc/init.d/n1-hardware" "$root/etc/init.d/n1-hardware"
 cmp "$root/etc/banner" "$root/.snapshots/etc-000/banner"
+cmp "$root/etc/rc.local.orig" "$root/.snapshots/etc-000/rc.local.orig"
 grep -Fxq '    echo 0 > /sys/class/leds/n1:white:status/brightness' "$root/etc/rc.local"
 [[ $(wc -l < "$root/etc/model_database.txt") -eq 1 ]]
 cp "$root/etc/n1-build/native-audit.json" "$project/dist/native-audit.json"
 (cd "$root"; sha256sum usr/sbin/balethirq.pl etc/balance_irq \
-    usr/libexec/platform/packet-steering.sh etc/custom_service/start_service.sh) \
+    usr/libexec/platform/packet-steering.sh etc/rc.local) \
     > "$project/dist/network-steering-sha256sums.txt"
 {
     echo 'Packaged N1 image: static audit passed'
     echo "$DISTRIBUTION: $FIRMWARE_VERSION"
     echo "Kernel: $KERNEL_RELEASE"
-    echo "Ophub commit: $OPHUB_COMMIT"
+    echo "Flippy packit commit: $PACKIT_COMMIT"
     echo "Project commit: $(git -c safe.directory="$project" -C "$project" rev-parse HEAD)"
     echo 'Ownership: CGI, init script, preset uid/gid 0:0'
     echo 'N1 preset and sysctl: identical to project sources'
@@ -108,7 +110,7 @@ cp "$root/etc/n1-build/native-audit.json" "$project/dist/native-audit.json"
     echo 'Module directory: only the pinned Flippy release'
     echo 'Btrfs: kernel support and target userspace tools present'
     echo 'Initial etc snapshot: .snapshots/etc-000 exists and is read-only'
-    echo 'Network steering: one platform entry for netifd and Ophub startup'
+    echo 'Network steering: one platform entry for netifd and rc.local'
     echo 'Runtime USB, network, DNS, proxy and reboot acceptance: PENDING'
 } > "$project/dist/image-audit.txt"
 chmod 0644 "$project/dist/image-audit.txt" "$project/dist/network-steering-sha256sums.txt"

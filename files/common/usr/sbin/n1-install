@@ -1,24 +1,47 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Frontend only; retain the reviewed upstream eMMC installer.
+# Frontend only; retain the pinned Flippy installer disk/boot/copy implementation.
 set -eu
+mode=migrate
+vendor=0
+for option in "$@"; do
+    case "$option" in
+        --fresh) mode=fresh ;;
+        --vendor-bootloader) vendor=1 ;;
+        *) echo 'Usage: n1-install [--fresh] [--vendor-bootloader]' >&2; exit 1 ;;
+    esac
+done
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root.' >&2; exit 1; }
 model="$(tr -d '\000' < /proc/device-tree/model)"
 case "$model" in *'Phicomm N1'*) ;; *) echo "Not a Phicomm N1: $model" >&2; exit 1 ;; esac
 rootdev="$(df / | awk 'NR==2 {print $1}')"
 case "$rootdev" in /dev/sd*[0-9]) ;; *) echo 'Boot this image from a USB drive before installing.' >&2; exit 1 ;; esac
-set -- /sys/block/mmcblk*/device/type
 count=0
-for path in "$@"; do
+for path in /sys/block/mmcblk*/device/type; do
     [ -f "$path" ] || continue
-    [ "$(cat "$path")" = MMC ] && count=$((count + 1))
+    if [ "$(cat "$path")" = MMC ]; then count=$((count + 1)); fi
 done
 [ "$count" -eq 1 ] || { echo 'Expected exactly one eMMC device.' >&2; exit 1; }
 [ -s /boot/dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb ]
 [ -s /lib/u-boot/u-boot-2015-phicomm-n1.bin ]
-echo 'This erases the internal eMMC. Back up existing data first.'
-printf 'Type ERASE to install this running N1 system: '
+if [ "$mode" = fresh ]; then
+    [ -d /.snapshots/etc-000 ] || { echo 'Factory snapshot missing.' >&2; exit 1; }
+    btrfs property get -ts /.snapshots/etc-000 ro | grep -qx 'ro=true'
+fi
+echo "Configuration mode: $mode"
+if [ "$vendor" -eq 1 ]; then
+    echo 'The bundled N1 vendor bootloader will be written to eMMC.'
+else
+    echo 'The existing eMMC bootloader will be preserved.'
+fi
+echo 'This erases the internal eMMC system partitions. Back up existing data first.'
+printf 'Type ERASE to install: '
 read -r answer
 [ "$answer" = ERASE ] || exit 1
-# ID 101 is fixed. Decline mainline U-Boot; upstream may write its bundled vendor U-Boot.
-exec /bin/bash /usr/sbin/openwrt-install-amlogic no 101 auto btrfs
+export N1_INSTALL_MODE="$mode" N1_WRITE_VENDOR_BOOTLOADER="$vendor"
+# Force a new boot-area backup for this installation, avoiding a stale USB backup.
+if [ -f /root/BackupOldBootloader.img ]; then
+    mv /root/BackupOldBootloader.img "/root/BackupOldBootloader.$(date +%Y%m%d%H%M%S).img"
+fi
+# Flippy's N1 model ID is 11 (Ophub's database previously used 101).
+exec /bin/bash /usr/sbin/openwrt-install-amlogic no 11 auto btrfs
