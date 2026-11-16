@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+"""Stable channel / integrity / version-matching resolver regression tests."""
+import importlib.util
+import tarfile
+import tempfile
+from pathlib import Path
+
+project = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location(
+    "resolver", project / "scripts/resolve-upstreams.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+def asset(repo, tag, name, rev="a"*64):
+    return {"name": name,
+            "browser_download_url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
+            "size": 1000, "digest": "sha256:" + rev}
+
+kernel = {"tag_name": "kernel_flippy", "draft": False, "prerelease": False,
+          "assets": [asset("ophub/kernel", "kernel_flippy", v + ".tar.gz")
+                     for v in ("6.12.117", "6.12.118", "6.18.99", "6.12.116")]}
+selected = module.select_kernel(kernel)
+assert selected["version"] == "6.12.118"
+assert selected["sha256"] == "a"*64
+kernel["assets"][1]["digest"] = None
+try:
+    module.select_kernel(kernel)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted unverified latest kernel")
+kernel["assets"][1]["digest"] = "sha256:" + "a"*64
+kernel["prerelease"] = True
+try:
+    module.select_kernel(kernel)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted prerelease kernel")
+kernel["prerelease"] = False
+
+argon = {"tag_name": "v3.1.4", "draft": False, "prerelease": False,
+         "assets": [asset("jerrykuku/luci-theme-argon", "v3.1.4",
+                          p + "-3.1.4-r1.apk")
+                    for p in ("luci-theme-argon", "luci-i18n-argon-config-zh-cn")]}
+selected = module.select_argon(argon)
+assert selected["package_version"] == "3.1.4-r1"
+argon["assets"][1]["name"] = "luci-i18n-argon-config-zh-cn-3.1.4-r2.apk"
+try:
+    module.select_argon(argon)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted incompatible Argon revisions")
+
+with tempfile.TemporaryDirectory() as temp:
+    archive = Path(temp) / "kernel.tar.gz"
+    def make(names):
+        with tarfile.open(archive, "w:gz") as handle:
+            for name in names:
+                info = tarfile.TarInfo(name)
+                info.size = 0
+                handle.addfile(info)
+    release = "6.12.118-flippy-96+o"
+    names = [f"boot-{release}.tar.gz", f"modules-{release}.tar.gz",
+             f"dtb-amlogic-{release}.tar.gz", "sha256sums"]
+    make(names)
+    assert module.kernel_release(archive, "6.12.118") == release
+    make(names[:-2] + ["sha256sums"])
+    try:
+        module.kernel_release(archive, "6.12.118")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted kernel without N1 DTB")
+
+print("Latest stable Flippy 6.12 and paired Argon APK resolution checks passed.")
