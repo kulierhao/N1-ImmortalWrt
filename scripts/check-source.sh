@@ -4,6 +4,11 @@
 set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 for file in scripts/*.sh; do bash -n "$file"; done
+for file in config/*.env config/*/build.env; do
+    bash -n "$file"
+    # Parse the actual assignment syntax, not just its syntax tree.
+    (set -eu; source "$file")
+done
 while IFS= read -r -d '' file; do
     case "$(head -n 1 "$file")" in
         '#!/bin/sh'*) sh -n "$file" ;;
