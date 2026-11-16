@@ -5,6 +5,7 @@
 import os
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -12,6 +13,16 @@ from unittest.mock import patch
 
 project = Path(__file__).resolve().parents[1]
 packit = Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory() as directory:
+    fixture = Path(directory)
+    for name in ('mk_s905d_n1.sh', 'public_funcs', 'files/first_run.sh'):
+        destination = fixture / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(packit / name, destination)
+    subprocess.run(['python3', str(project / 'scripts/prepare-flippy.py'), str(fixture)], check=True)
+    helpers = (fixture / 'public_funcs').read_text()
+    for variable in ('FMW_HOME', 'BOARD_FIRMWARE_HOME'):
+        assert 'cp -a --no-preserve=ownership ${' + variable + '}/* lib/firmware/' in helpers
 for mode in (0, 1):
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)

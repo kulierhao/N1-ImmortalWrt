@@ -39,7 +39,8 @@ with tarfile.open(sys.argv[1]) as archive:
     assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
     assert archive.extractfile('etc/shadow').read().splitlines()[0].split(b':')[1] == b''
     assert not any(n.startswith(('root/.ssh','root/.ash_history','etc/dropbear/dropbear_','etc/ssh/ssh_host_')) for n in names)
-    assert not any(m.uid != 0 or m.gid != 0 for m in archive)
+    wrong = [(m.name, m.uid, m.gid) for m in archive if m.uid != 0 or m.gid != 0]
+    assert not wrong, 'Unexpected factory file owners: ' + repr(wrong[:10])
 PYFACTORY
 # Btrfs firstboot recovery requires this initial read-only Btrfs snapshot.
 btrfs subvolume list "$root" | grep -Eq 'path \.snapshots/etc-000$'
