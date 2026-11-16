@@ -3,8 +3,8 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Resolve current stable N1 build inputs once; write an auditable build lock.
 
-Only the Flippy 6.12 series is eligible. The packit checkout and ImmortalWrt
-release remain separately pinned until their N1 integrations are validated.
+Only the Flippy 6.12 series and currently selected ImmortalWrt stable
+maintenance branch are eligible. Pin each resolved input for this build.
 """
 import hashlib
 import json
@@ -14,10 +14,12 @@ import sys
 import tarfile
 import urllib.request
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
 KERNEL_BRANCH = "6.12"
+FIRMWARE_INDEX = "https://downloads.immortalwrt.org/releases/"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")
 
 
@@ -111,8 +113,81 @@ def kernel_release(archive, version):
     return found
 
 
+class IndexLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.links.extend(value for key, value in attrs if key == "href" and value)
+
+
+def select_firmware(index_html, current_version, sha256sums):
+    branch = re.fullmatch(r"([0-9]+\.[0-9]+)\.([0-9]+)", current_version)
+    if not branch:
+        raise ValueError("Invalid stable ImmortalWrt baseline")
+    series = branch.group(1)
+    links = IndexLinks()
+    links.feed(index_html)
+    matches = []
+    for value in links.links:
+        version = re.fullmatch(re.escape(series) + r"\.([0-9]+)/", value)
+        if version:
+            matches.append((int(version.group(1)), value[:-1]))
+    if not matches:
+        raise ValueError("No stable ImmortalWrt release for " + series)
+    version = max(matches)[1]
+    base = FIRMWARE_INDEX + version + "/targets/armsr/armv8"
+    name = "immortalwrt-imagebuilder-" + version + "-armsr-armv8.Linux-x86_64.tar.zst"
+    checks = {}
+    for line in sha256sums.splitlines():
+        fields = line.split(maxsplit=1)
+        if len(fields) == 2:
+            digest, filename = fields
+            filename = filename.lstrip("*")
+            if filename == name:
+                if filename in checks or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    raise ValueError("Ambiguous or invalid official ImageBuilder checksum")
+                checks[filename] = digest
+    if name not in checks:
+        raise ValueError("Official ImageBuilder checksum absent for " + version)
+    return {
+        "FIRMWARE_VERSION": version,
+        "IMAGEBUILDER_BASE": base,
+        "IMAGEBUILDER_NAME": name,
+        "IMAGEBUILDER_SHA256": checks[name],
+    }
+
+
+def select_packit(branch):
+    sha = branch.get("commit", {}).get("sha", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("Invalid upstream Flippy packit revision")
+    return sha
+
+
+def read_text(url):
+    if not url.startswith(FIRMWARE_INDEX):
+        raise ValueError("Unexpected ImmortalWrt URL")
+    headers = {"User-Agent": "N1-ImmortalWrt-build-resolver"}
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45) as response:
+        return response.read().decode("utf-8")
+
+
 def api_release(repository, path):
     url = "https://api.github.com/repos/" + repository + "/releases/" + path
+    headers = {"User-Agent": "N1-ImmortalWrt-build-resolver",
+               "Accept": "application/vnd.github+json"}
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45) as response:
+        return json.load(response)
+
+
+def api_branch(repository, name):
+    url = "https://api.github.com/repos/" + repository + "/branches/" + name
     headers = {"User-Agent": "N1-ImmortalWrt-build-resolver",
                "Accept": "application/vnd.github+json"}
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -154,12 +229,30 @@ def download(asset, destination):
 
 
 def resolve(project=PROJECT):
+    baseline = (project / "config/immortalwrt/build.env").read_text()
+    match = re.search(r"(?m)^FIRMWARE_VERSION=([0-9]+\.[0-9]+\.[0-9]+)$", baseline)
+    if not match:
+        raise ValueError("Missing supported stable ImmortalWrt release branch")
+    links = IndexLinks()
+    index = read_text(FIRMWARE_INDEX)
+    links.feed(index)
+    series = ".".join(match.group(1).split(".")[:2])
+    stable = [int(found.group(1)) for link in links.links
+              if (found := re.fullmatch(re.escape(series) + r"\.([0-9]+)/", link))]
+    if not stable:
+        raise ValueError("No stable maintenance release available")
+    version = series + "." + str(max(stable))
+    checks = read_text(FIRMWARE_INDEX + version + "/targets/armsr/armv8/sha256sums")
+    firmware = select_firmware(index, match.group(1), checks)
     kernel = select_kernel(api_release("ophub/kernel", "tags/kernel_flippy"))
     argon = select_argon(api_release("jerrykuku/luci-theme-argon", "latest"))
+    packit = select_packit(api_branch("unifreq/openwrt_packit", "master"))
     archive = project / ".work" / ("kernel-" + kernel["version"] + ".tar.gz")
     download(kernel, archive)
     release = kernel_release(archive, kernel["version"])
     resolved = {
+        **firmware,
+        "PACKIT_COMMIT": packit,
         "KERNEL_VERSION": kernel["version"],
         "KERNEL_RELEASE": release,
         "KERNEL_SHA256": kernel["sha256"],
@@ -173,10 +266,12 @@ def resolve(project=PROJECT):
     receipt = {
         "resolved_at_utc": datetime.now(timezone.utc).isoformat(),
         "kernel_series": KERNEL_BRANCH,
+        "firmware": firmware,
+        "packit": {"repository": "unifreq/openwrt_packit", "branch": "master", "commit": packit},
         "kernel": kernel | {"release": release},
         "argon": argon,
-        "immortalwrt_package_policy": "latest available in pinned release ImageBuilder feeds",
-        "packit_policy": "pinned, reviewed N1 packaging integration",
+        "immortalwrt_package_policy": "use native official repositories for the resolved stable release",
+        "packit_policy": "resolve latest branch commit, apply N1 adaptations and fail on upstream drift",
     }
     return resolved, receipt
 
@@ -189,8 +284,10 @@ def write_resolution(project, resolved, receipt):
     (project / "dist").mkdir(parents=True, exist_ok=True)
     (project / "dist/resolved-upstreams.json").write_text(
         json.dumps(receipt, indent=2, ensure_ascii=False) + "\n")
-    print("Resolved Flippy", resolved["KERNEL_RELEASE"],
-          "and Argon", resolved["ARGON_PACKAGE_VERSION"], "(SHA256 locked)")
+    print("Resolved ImmortalWrt", resolved["FIRMWARE_VERSION"],
+          "Flippy", resolved["KERNEL_RELEASE"],
+          "packit", resolved["PACKIT_COMMIT"],
+          "Argon", resolved["ARGON_PACKAGE_VERSION"], "(per-build versions and SHA256 locked)")
 
 
 if __name__ == "__main__":

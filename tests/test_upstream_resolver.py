@@ -18,6 +18,29 @@ def asset(repo, tag, name, rev="a"*64):
             "browser_download_url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
             "size": 1000, "digest": "sha256:" + rev}
 
+official = """<a href="25.12-SNAPSHOT/">snapshot</a><a href="25.12.0/">zero</a>
+<a href="25.12.2/">stable</a><a href="25.12.3/">new</a>
+<a href="26.01.0/">another major</a>"""
+filename = "immortalwrt-imagebuilder-25.12.3-armsr-armv8.Linux-x86_64.tar.zst"
+checksums = "b"*64 + " *" + filename + "\n"
+chosen = module.select_firmware(official, "25.12.2", checksums)
+assert chosen["FIRMWARE_VERSION"] == "25.12.3"
+assert chosen["IMAGEBUILDER_SHA256"] == "b"*64
+assert module.select_packit({"commit": {"sha": "c"*40}}) == "c"*40
+for bad in (checksums[:-3], "no imagebuilder", checksums + checksums):
+    try:
+        module.select_firmware(official, "25.12.2", bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted missing, ambiguous or unverified ImageBuilder")
+try:
+    module.select_packit({"commit": {"sha": "master"}})
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted moving Flippy ref without a resolved commit")
+
 kernel = {"tag_name": "kernel_flippy", "draft": False, "prerelease": False,
           "assets": [asset("ophub/kernel", "kernel_flippy", v + ".tar.gz")
                      for v in ("6.12.117", "6.12.118", "6.18.99", "6.12.116")]}
