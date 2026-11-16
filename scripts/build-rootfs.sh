@@ -124,7 +124,7 @@ grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 
 python3 "$project/scripts/customize-status.py" "$tree"
 python3 "$project/scripts/pin-packages.py" "$tree" "$ARGON_VERSION-r1"
-python3 "$project/scripts/disable-generic-sysupgrade.py" "$tree"
+python3 "$project/scripts/integrate-native-flash.py" "$tree"
 node "$project/tests/test_package_pins.js" "$tree/www/luci-static/resources/view/package-manager.js"
 (cd "$tree"; find etc/apk/keys -type f -exec sha256sum {} \;) >"$tree/etc/n1-build/apk-keys.sha256"
 

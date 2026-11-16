@@ -1,7 +1,6 @@
 {
   "Maintainer": "维护者",
   "Pinned version": "版本已固定",
-  "N1 Firmware Upgrade": "N1 固件升级",
   "Checking firmware…": "正在校验固件…",
   "Confirm upgrade": "确认升级",
   "Reset settings and password.": "恢复新固件的默认配置和密码。",
@@ -16,5 +15,15 @@
   "Keep installed packages, settings and password.": "保留已安装的软件、配置和密码。",
   "Keep packages and settings": "保留软件和配置",
   "Additional packages to restore": "待恢复的额外软件包",
-  "Additional packages are checked and restored before switching systems. Data on EMMC_SHARED is preserved.": "额外软件会先检查并恢复安装，再切换系统。EMMC_SHARED 中的个人数据保留。"
+  "Additional packages are checked and restored before switching systems. Data on EMMC_SHARED is preserved.": "额外软件会先检查并恢复安装，再切换系统。EMMC_SHARED 中的个人数据保留。",
+  "Firmware upgrade options": "固件升级选项",
+  "Backup failed": "配置备份失败",
+  "Invalid backup archive": "配置归档无效",
+  "Restore this N1 configuration archive and reboot?": "确定恢复 N1 配置归档并重启吗？",
+  "Restoring configuration…": "正在恢复配置…",
+  "Device will reboot after restoration.": "配置恢复后设备将自动重启。",
+  "Cannot read backup list": "无法读取备份清单",
+  "Download an N1 configuration archive (not a full firmware image).": "下载 N1 配置归档（不是完整固件镜像）。",
+  "Restore an N1 configuration archive.": "恢复 N1 配置归档。",
+  "N1 configuration backup paths. Full eMMC images are not created by this page.": "N1 配置备份路径。此页面不生成整块 eMMC 镜像。"
 }

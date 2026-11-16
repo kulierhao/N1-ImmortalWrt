@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+"""Rewire the stock LuCI flash view without changing its native form layout."""
+import json
+import sys
+from pathlib import Path
+
+def replace_between(source, first, last, replacement):
+    if source.count(first) != 1 or source.count(last) != 1:
+        raise ValueError("Unknown LuCI layout: " + first[:80])
+    a, b = source.index(first), source.index(last)
+    if a >= b:
+        raise ValueError("Unexpected LuCI function order")
+    return source[:a] + replacement + source[b:]
+
+def integrate_view(source):
+    if source.count("'require ui';") != 1:
+        raise ValueError("Missing LuCI UI import")
+    source = source.replace("'require ui';", "'require ui';\n'require n1.upgrade as n1Upgrade';")
+    source = replace_between(source, "\nconst callSystemValidateFirmwareImage", "\nconst mapdata =", "\n")
+    source = replace_between(source, "\thandleBackup(ev) {", "\thandleFirstboot(ev) {", '''
+\thandleBackup(ev) {
+\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'create' ]).then(function(res) {
+\t\t\tif (res.code != 0)
+\t\t\t\tthrow new Error(res.stderr || _('Backup failed'));
+\t\t\tconst form = E('form', {
+\t\t\t\tmethod: 'post',
+\t\t\t\taction: L.env.cgi_base + '/cgi-download',
+\t\t\t\tenctype: 'application/x-www-form-urlencoded'
+\t\t\t}, [
+\t\t\t\tE('input', { type: 'hidden', name: 'sessionid', value: rpc.getSessionID() }),
+\t\t\t\tE('input', { type: 'hidden', name: 'path', value: '/.reserved/openwrt_config.tar.gz' }),
+\t\t\t\tE('input', { type: 'hidden', name: 'filename', value: 'N1-config.tar.gz' })
+\t\t\t]);
+\t\t\tev.currentTarget.parentNode.appendChild(form);
+\t\t\tform.submit();
+\t\t\tform.parentNode.removeChild(form);
+\t\t}).catch(function(e) {
+\t\t\tui.addNotification(null, E('p', {}, String(e)));
+\t\t});
+\t},
+''')
+    source = replace_between(source, "\thandleFirstboot(ev) {", "\thandleRestore(ev) {", "")
+    source = replace_between(source, "\thandleRestore(ev) {", "\thandleBlock(", '''
+\thandleRestore(ev) {
+\t\treturn ui.uploadFile('/tmp/n1-config.tar.gz', ev.target).then(function() {
+\t\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'check' ]);
+\t\t}).then(function(res) {
+\t\t\tif (res.code != 0)
+\t\t\t\tthrow new Error(res.stderr || _('Invalid backup archive'));
+\t\t\tui.showModal(_('Restore backup'), [
+\t\t\t\tE('p', {}, _('Restore this N1 configuration archive and reboot?')),
+\t\t\t\tE('div', { 'class': 'right' }, [
+\t\t\t\t\tE('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+\t\t\t\t\tE('button', {
+\t\t\t\t\t\t'class': 'btn cbi-button-action important',
+\t\t\t\t\t\t'click': ui.createHandlerFn(this, 'handleRestoreConfirm')
+\t\t\t\t\t}, _('Continue'))
+\t\t\t\t])
+\t\t\t]);
+\t\t}.bind(this)).catch(function(e) {
+\t\t\tui.addNotification(null, E('p', {}, String(e)));
+\t\t});
+\t},
+\thandleRestoreConfirm(ev) {
+\t\tui.showModal(_('Restoring configuration…'), [
+\t\t\tE('p', { 'class': 'spinning' }, _('Device will reboot after restoration.'))
+\t\t]);
+\t\tfs.exec('/usr/libexec/n1/backup', [ 'restore' ])
+\t\t\t.catch(function(e) { ui.addNotification(null, E('p', {}, String(e))); });
+\t\tui.awaitReconnect(window.location.host, '192.168.2.2');
+\t},
+''')
+    source = replace_between(source, "\thandleBlock(", "\thandleBackupList(ev)", "")
+    source = replace_between(source, "\thandleBackupList(ev)", "\trender([p_fstat, hostname, procmtd, procpart, procmounts])", '''
+\thandleBackupList(ev) {
+\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'list' ]).then(function(res) {
+\t\t\tif (res.code != 0)
+\t\t\t\tthrow new Error(res.stderr || _('Cannot read backup list'));
+\t\t\tui.showModal(_('Backup file list'), [
+\t\t\t\tE('pre', {}, res.stdout),
+\t\t\t\tE('button', { 'class': 'btn', 'click': ui.hideModal }, _('Dismiss'))
+\t\t\t]);
+\t\t}).catch(function(e) { ui.addNotification(null, E('p', {}, String(e))); });
+\t},
+\thandleBackupSave(m, ev) {
+\t\treturn m.save(function() {
+\t\t\treturn fs.write('/etc/amlogic_backup_list.conf',
+\t\t\t\tmapdata.config.editlist.trim().replace(/\\r\\n/g, '\\n') + '\\n');
+\t\t});
+\t},
+''')
+    source = replace_between(source, "\trender([p_fstat, hostname, procmtd, procpart, procmounts])", "\thandleSaveApply: null", '''
+\trender() {
+\t\tlet m, s, o, ss;
+\t\tm = new form.JSONMap(mapdata, _('Flash operations'));
+\t\tm.tabbed = true;
+\t\tm.readonly = isReadonlyView;
+\t\ts = m.section(form.NamedSection, 'actions', _('Actions'));
+
+\t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions',
+\t\t\t_('Backup'), _('Download an N1 configuration archive (not a full firmware image).'));
+\t\tss = o.subsection;
+\t\to = ss.option(form.Button, 'dl_backup', _('Download backup'));
+\t\to.inputstyle = 'action important';
+\t\to.inputtitle = _('Generate archive');
+\t\to.onclick = this.handleBackup;
+
+\t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions',
+\t\t\t_('Restore'), _('Restore an N1 configuration archive.'));
+\t\tss = o.subsection;
+\t\to = ss.option(form.Button, 'restore', _('Restore backup'));
+\t\to.inputstyle = 'action important';
+\t\to.inputtitle = _('Upload archive...');
+\t\to.onclick = L.bind(this.handleRestore, this);
+
+\t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions',
+\t\t\t_('Flash new firmware image'),
+\t\t\t_('Upload the .img.gz firmware from this project. The same file is used for USB installation and upgrades.'));
+\t\tss = o.subsection;
+\t\to = ss.option(form.Button, 'sysupgrade', _('Image'));
+\t\to.inputstyle = 'action important';
+\t\to.inputtitle = _('Flash image...');
+\t\to.onclick = L.bind(n1Upgrade.handleUpload, n1Upgrade);
+
+\t\ts = m.section(form.NamedSection, 'config', 'config', _('Configuration'),
+\t\t\t_('N1 configuration backup paths. Full eMMC images are not created by this page.'));
+\t\ts.render = L.bind(function(view) {
+\t\t\treturn form.NamedSection.prototype.render.apply(this, this.varargs(arguments, 1))
+\t\t\t\t.then(L.bind(function(node) {
+\t\t\t\t\tnode.appendChild(E('div', { 'class': 'cbi-page-actions' }, [
+\t\t\t\t\t\tE('button', {
+\t\t\t\t\t\t\t'class': 'cbi-button cbi-button-save',
+\t\t\t\t\t\t\t'click': ui.createHandlerFn(view, 'handleBackupSave', this.map),
+\t\t\t\t\t\t\t'disabled': isReadonlyView || null
+\t\t\t\t\t\t}, [ _('Save') ])
+\t\t\t\t\t]));
+\t\t\t\t\treturn node;
+\t\t\t\t}, this));
+\t\t}, s);
+\t\to = s.option(form.Button, 'showlist', _('Show current backup file list'));
+\t\to.inputstyle = 'action';
+\t\to.inputtitle = _('Open list...');
+\t\to.onclick = L.bind(this.handleBackupList, this);
+\t\to = s.option(form.TextValue, 'editlist');
+\t\to.forcewrite = true;
+\t\to.rows = 30;
+\t\to.load = function(section_id) {
+\t\t\treturn L.resolveDefault(fs.read('/etc/amlogic_backup_list.conf'), '');
+\t\t};
+\t\treturn m.render();
+\t},
+''')
+    source = replace_between(source, "\tload() {", "\thandleBackup(ev) {", "\tload() { return Promise.resolve([]); },\n\n")
+    assert "/sbin/sysupgrade" not in source
+    assert "handleSysupgrade" not in source
+    assert "L.bind(n1Upgrade.handleUpload, n1Upgrade)" in source
+    return source
+
+def integrate_acl(data):
+    group = data["luci-mod-system-flash"]
+    read, write = group["read"], group["write"]
+    read["cgi-io"] = ["download"]
+    for path in list(read["file"]):
+        if path.startswith("/sbin/sysupgrade") or path == "/lib/upgrade/platform.sh":
+            del read["file"][path]
+    file_grants = write["file"]
+    for path in list(file_grants):
+        if path.startswith("/sbin/sysupgrade") or path in ("/tmp/firmware.bin", "/tmp/backup.tar.gz"):
+            del file_grants[path]
+    file_grants["/usr/libexec/n1/backup"] = ["exec"]
+    file_grants["/usr/libexec/n1/upgrade"] = ["exec"]
+    file_grants["/etc/amlogic_backup_list.conf"] = ["write"]
+    file_grants["/mnt/mmcblk*p4/.n1-upgrade/firmware.img.gz"] = ["write"]
+    file_grants["/tmp/n1-config.tar.gz"] = ["write"]
+    write["ubus"].pop("system", None)
+    assert "exec" in write["ubus"]["file"]
+    return data
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1])
+    view = root / "www/luci-static/resources/view/system/flash.js"
+    acl = root / "usr/share/rpcd/acl.d/luci-mod-system.json"
+    new_view = integrate_view(view.read_text())
+    new_acl = json.dumps(integrate_acl(json.loads(acl.read_text())),
+                         ensure_ascii=False, indent=2) + "\n"
+    view.write_text(new_view)
+    acl.write_text(new_acl)

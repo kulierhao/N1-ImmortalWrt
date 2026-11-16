@@ -34,9 +34,10 @@ async function test(keep, fail) {
     } };
     const window = { setInterval: () => 1, clearInterval: () => {},
         setTimeout: () => {}, location: { host: '192.168.2.2' } };
-    const view = new Function('view', 'fs', 'ui', 'E', '_', 'window', source)(
-        { extend: value => value }, api, ui, E, x => x, window);
-    const tree = view.render();
+    const view = new Function('fs', 'ui', 'E', '_', 'window', source)(
+        api, ui, E, x => x, window);
+    view.handleUpload();
+    const tree = modal.children;
     assert.equal(inputs.length, 1);
     assert.equal(inputs[0].attrs.type, 'checkbox');
     assert.equal(inputs[0].checked, true);
@@ -58,7 +59,8 @@ async function test(keep, fail) {
     assert.equal(modal.title, 'Confirm upgrade');
     button(modal, 'Cancel').attrs.click();
     assert(!calls.some(args => args[0] === 'start'));
-    await button(tree, 'Upload firmware').attrs.click();
+    view.handleUpload();
+    await button(modal, 'Upload firmware').attrs.click();
     await button(modal, 'Upgrade firmware').attrs.click();
     assert.deepEqual(calls.find(args => args[0] === 'start'),
         ['start', keep ? 'keep' : 'clean', 'b'.repeat(64)]);

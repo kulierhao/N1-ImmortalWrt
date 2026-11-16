@@ -32,8 +32,9 @@ assert 'autocore' in packages
 assert not Path('scripts/create-upgrade.py').exists()
 assert not Path('scripts/clean-updater.py').exists()
 assert 'upgrade.tar' not in Path('.github/workflows/build.yml').read_text()
-acl = json.loads(Path('files/common/usr/share/rpcd/acl.d/n1-upgrade.json').read_text())
-assert 'exec' in acl['n1-upgrade']['write']['ubus']['file']
-assert '/mnt/mmcblk*p4/.n1-upgrade/firmware.img.gz' in acl['n1-upgrade']['write']['file']
+assert Path('files/common/usr/libexec/n1/backup').is_file()
+assert Path('files/common/www/luci-static/resources/n1/upgrade.js').is_file()
+assert not Path('files/common/usr/share/luci/menu.d/n1-upgrade.json').exists()
+assert not Path('files/common/www/luci-static/resources/view/system/n1-upgrade.js').exists()
 print('Source syntax, JSON, package selection and manual-only workflow: passed')
 PY
