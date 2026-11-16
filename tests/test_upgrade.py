@@ -101,6 +101,14 @@ print(json.load(open(args[args.index('-i') + 1]))[args[args.index('-e') + 1][2:]
     env = {**os.environ, 'PATH': str(binary) + ':' + os.environ['PATH']}
     mocks = r'''
 source "$1"
+# The live runtime is an ImmortalWrt 25.12.2 system in this fixture.
+sed() {
+    if [[ "${@: -1}" == /etc/openwrt_release ]]; then
+        printf '25.12.2\n'
+    else
+        command sed "$@"
+    fi
+}
 stage=$2; upload=$stage/firmware.img.gz; target=fixture; source_root=$4
 sleep() { :; }
 df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nfixture 4194304 0 4194304 0%% /fixture\n'; }
@@ -127,6 +135,18 @@ umount() { [[ "$1" == "$stage/"* ]]; }
     reset()
     result = run('inspect "$3"; close_image', checksum(upload))
     assert result.returncode == 0, result.stderr
+    # Stable 25.12.2 -> 25.12.3 is accepted when the N1 config ABI remains
+    # compatible; downgrades and unvalidated major/minor branches are blocked.
+    for future, allowed in [('25.12.3', True), ('25.12.1', False),
+                            ('25.13.0', False), ('26.01.0', False)]:
+        rootfiles['etc/openwrt_release'] = f"DISTRIB_RELEASE='{future}'\n"
+        write(image_root / 'etc/openwrt_release', rootfiles['etc/openwrt_release'])
+        reset()
+        attempt = run('inspect "$3"; close_image', checksum(upload))
+        assert (attempt.returncode == 0) == allowed, (future, attempt.stderr)
+    rootfiles['etc/openwrt_release'] = "DISTRIB_RELEASE='25.12.2'\n"
+    write(image_root / 'etc/openwrt_release', rootfiles['etc/openwrt_release'])
+    reset()
     assert run('inspect "$3"', '0' * 64).returncode != 0
     assert run('lsblk() { echo 1024; }; inspect').returncode != 0
     raw = upload.read_bytes()

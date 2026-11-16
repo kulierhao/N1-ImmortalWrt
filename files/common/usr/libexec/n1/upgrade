@@ -100,8 +100,22 @@ open_image() {
     payload=$image_root/.factory
 }
 
+# A stable maintenance upgrade is allowed within the same major.minor line,
+# including a same-version rebuild with newer packages or kernel.
+check_release_transition() {
+    local current=$1 next=$2
+    [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
+       "$next" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die '固件版本格式不正确'
+    [[ "${current%.*}" == "${next%.*}" ]] ||
+        die '跨主版本升级需要单独兼容性验收，请勿直接刷写'
+    # Leading-zero normalization: compare patches numerically in base 10.
+    local old_patch=${current##*.} new_patch=${next##*.}
+    (( 10#$new_patch >= 10#$old_patch )) ||
+        die '固件降级未启用，请选择当前或更新的稳定维护版本'
+}
+
 validate_payload() {
-    local name rootbytes bootbytes targetbytes bootfree free
+    local name rootbytes bootbytes targetbytes bootfree free current_release
     local identity=$image_root/etc/n1-build/identity.json
     [[ -f "$identity" && ! -L "$identity" ]] || die '固件缺少项目来源信息'
     [[ $(jsonfilter -i "$identity" -e '@.project') == spadesv/N1-ImmortalWrt &&
@@ -111,6 +125,8 @@ validate_payload() {
     version=$(sed -n "s/^DISTRIB_RELEASE='\([0-9.]*\)'$/\1/p" "$image_root/etc/openwrt_release")
     commit=$(cat "$image_root/etc/n1-build/source-commit")
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || die '固件版本信息不正确'
+    current_release=$(sed -n "s/^DISTRIB_RELEASE='\([0-9.]*\)'$/\1/p" /etc/openwrt_release)
+    check_release_transition "$current_release" "$version"
     [[ -d "$payload" && ! -L "$payload" ]] || die '固件缺少出厂系统文件'
     [[ $(wc -l <"$payload/SHA256SUMS") == 5 &&
        $(awk '{print $2}' "$payload/SHA256SUMS" | LC_ALL=C sort) == $'boot-files.sha256\nboot-mode\nboot.tar.gz\nrootfs.tar.gz\nsystem-files.sha256' ]] || die '出厂文件校验清单不正确'
@@ -125,6 +141,9 @@ validate_payload() {
     done
     [[ $(tar -xOzf "$payload/rootfs.tar.gz" etc/n1-build/upgrade-abi) == 1 ]] || die '系统包的配置格式不匹配'
     [[ $(tar -xOzf "$payload/rootfs.tar.gz" etc/n1-build/source-commit) == "$commit" ]] || die '系统包的来源版本不匹配'
+    [[ $(tar -xOzf "$payload/rootfs.tar.gz" etc/openwrt_release |
+          sed -n "s/^DISTRIB_RELEASE='\([0-9.]*\)'$/\1/p") == "$version" ]] ||
+        die '系统包的固件版本不匹配'
     for name in zImage uInitrd dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb boot-emmc.ini boot-emmc.cmd boot-emmc.scr uEnv.txt; do
         grep -Fxq "./$name" "$stage/boot.list" || die "缺少启动文件：$name"
     done
