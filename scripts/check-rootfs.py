@@ -45,7 +45,9 @@ required = [
     'usr/share/luci/menu.d/n1-poweroff.json', 'usr/share/rpcd/acl.d/n1-poweroff.json',
     'www/luci-static/resources/view/system/n1-poweroff.js',
     'usr/libexec/n1/upgrade',
+    'usr/libexec/n1/packages.sh',
     'etc/n1-build/identity.json', 'usr/share/n1/NOTICE',
+    'etc/n1-build/apk-keys.sha256',
     'usr/share/luci/menu.d/n1-upgrade.json', 'usr/share/rpcd/acl.d/n1-upgrade.json',
     'www/luci-static/resources/view/system/n1-upgrade.js',
 ]
@@ -88,7 +90,8 @@ commands = ['btrfs', 'mkfs.btrfs', 'mkfs.fat', 'mkfs.ext4', 'fatlabel', 'chattr'
             'pv', 'uuidgen', 'fdisk', 'parted', 'blkid', 'lsblk', 'losetup',
             'ipcalc.sh', 'mount', 'umount', 'tar', 'gzip', 'md5sum', 'sha256sum',
             'iperf3', 'mtr', 'jsonfilter', 'stat', 'od', 'flock', 'awk', 'grep', 'sed', 'find',
-            'dd', 'sync', 'bash', 'curl', 'poweroff']
+            'dd', 'sync', 'bash', 'curl', 'poweroff', 'chroot', 'cmp', 'readlink', 'basename',
+            'du', 'getfattr', 'setfattr']
 runtime_tools = {}
 for command in commands:
     candidates = [target_file(root / folder / command)

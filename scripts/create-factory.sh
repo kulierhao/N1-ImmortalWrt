@@ -18,8 +18,8 @@ header=$(od -An -tx1 -j8 -N4 "$boot/zImage" | tr -d ' \n')
 case "$header" in 00000801) echo 0 ;; *) echo 1 ;; esac > "$factory/boot-mode"
 (cd "$root"; sha256sum usr/bin/sing-box usr/sbin/emmc usr/sbin/n1-install \
     sbin/firstboot etc/init.d/n1-hardware usr/libexec/n1/network-sync.sh \
-    usr/libexec/n1/upgrade etc/n1-build/identity.json etc/n1-build/upgrade-abi \
-    etc/n1-build/source-commit usr/share/n1/NOTICE; \
+    usr/libexec/n1/upgrade usr/libexec/n1/packages.sh etc/n1-build/identity.json etc/n1-build/upgrade-abi \
+    etc/n1-build/source-commit etc/n1-build/apk-keys.sha256 usr/share/n1/NOTICE; \
     find lib/modules -type f -name '*.ko' -print0 | sort -z | xargs -0 -r sha256sum) \
     > "$factory/system-files.sha256"
 (cd "$boot"; sha256sum zImage uInitrd dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb) \

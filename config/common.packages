@@ -22,6 +22,7 @@ bash
 jsonfilter
 coreutils-stat
 coreutils-od
+attr
 block-mount
 btrfs-progs
 e2fsprogs

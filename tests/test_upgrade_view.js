@@ -49,7 +49,7 @@ async function test(keep, fail) {
         return button(node.children, title);
     }
     await button(tree, 'Upload firmware').attrs.click();
-    assert(calls.some(args => args.length === 1 && args[0] === 'check'));
+    assert(calls.some(args => args[0] === 'check' && args[1] === (keep ? 'keep' : 'clean')));
     assert(!calls.some(args => args[0] === 'start'));
     if (fail) {
         assert.equal(modal, null);

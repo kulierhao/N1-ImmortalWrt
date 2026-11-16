@@ -60,17 +60,18 @@ return view.extend({
     render: function() {
         const keep = E('input', { 'type': 'checkbox', 'checked': 'checked' });
         const upload = ui.createHandlerFn(this, function() {
+            const retain = keep.checked;
             return run(['prepare']).then(function(path) {
                 return ui.uploadFile(path);
             }).then(function() {
                 ui.showModal(_('Checking firmware…'), E('p', { 'class': 'spinning' }, _('Please wait…')));
-                return run(['check']);
+                return run(['check', retain ? 'keep' : 'clean']);
             }).then(waitCheck).then(function(info) {
-                const retain = keep.checked;
                 ui.showModal(_('Confirm upgrade'), [
                     E('p', {}, _('Version') + ': ' + info[0]),
                     E('p', {}, ['SHA256: ', E('code', { 'style': 'overflow-wrap:anywhere' }, info[2])]),
-                    E('p', {}, retain ? _('Keep current settings and password.') : _('Reset settings and password.')),
+                    E('p', {}, retain ? _('Keep installed packages, settings and password.') : _('Reset settings and password.')),
+                    E('p', {}, _('Additional packages to restore') + ': ' + (info[3] || '0')),
                     E('p', {}, _('Do not disconnect power. Keep a bootable USB drive for recovery.')),
                     E('div', { 'class': 'right' }, [
                         E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')), ' ',
@@ -92,8 +93,8 @@ return view.extend({
         return E('div', {}, [
             E('h2', {}, _('N1 Firmware Upgrade')),
             E('p', {}, _('Upload the .img.gz firmware from this project. The same file is used for USB installation and upgrades.')),
-            E('p', {}, E('label', {}, [keep, ' ', _('Keep settings')])),
-            E('p', {}, _('Installed packages are replaced by the firmware components. The shared partition is preserved.')),
+            E('p', {}, E('label', {}, [keep, ' ', _('Keep packages and settings')])),
+            E('p', {}, _('Additional packages are checked and restored before switching systems. Data on EMMC_SHARED is preserved.')),
             E('button', { 'class': 'cbi-button cbi-button-action', 'click': upload }, _('Upload firmware'))
         ]);
     },

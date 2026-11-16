@@ -52,6 +52,8 @@ with tempfile.TemporaryDirectory() as temporary:
         'etc/n1-build/source-commit': COMMIT + '\n',
         'etc/openwrt_release': "DISTRIB_RELEASE='25.12.2'\n",
         'etc/config/system': 'fixture\n',
+        'etc/apk/world': 'base\n',
+        'etc/apk/keys/official.pem': 'new key',
         'etc/shadow': 'root::0:0:99999:7:::\nsing-box:!:1:0:99999:7:::\n',
     }
     for name, content in rootfiles.items():
@@ -170,13 +172,26 @@ unmount_loop_auto
     runtime = work / 'runtime-helper'
     runtime_source = re.sub(r'(?<![\w/])/boot(?=[/;\s"\'])', str(live_boot), source)
     runtime_source = runtime_source.replace('/sbin/reboot', 'fixture_reboot')
+    runtime_source = runtime_source.replace('/usr/libexec/n1/packages.sh', str(PROJECT / 'files/common/usr/libexec/n1/packages.sh'))
+    runtime_source = runtime_source.replace('n1_prepare_packages / ', 'n1_prepare_packages "$oldroot" ')
     start, end = runtime_source.index('preserve() {'), runtime_source.index('\ninstall()')
-    selection = runtime_source[start:end].replace('/$path', '"$oldroot"/$path')
+    selection = re.sub(r'(?<![\w$])/\$(path|file)', r'$oldroot/$\1', runtime_source[start:end])
+    selection = selection.replace('file=${file#/}', 'file=${file#"$oldroot/"}')
+    selection = selection.replace('/lib/apk/packages/', '"$oldroot"/lib/apk/packages/')
+    selection = selection.replace('n1_save_services / ', 'n1_save_services "$oldroot" ')
+    selection = selection.replace('n1_is_base_key / ', 'n1_is_base_key "$oldroot" ')
     selection = selection.replace('/etc/shadow', '"$oldroot"/etc/shadow').replace('-C / --', '-C "$oldroot" --')
+    selection = selection.replace('-C / -T', '-C "$oldroot" -T')
     runtime.write_text(runtime_source[:start] + selection + runtime_source[end:])
     for name, content in {
         'etc/config/network': 'custom network\n',
         'etc/config/homeproxy': 'custom DNS\n',
+        'etc/config/extra-app': 'extra settings\n',
+        'etc/extra-app.conf': 'registered settings\n',
+        'lib/apk/packages/extra.conffiles_static': '/etc/extra-app.conf hash\n',
+        'etc/apk/world': 'base\n',
+        'etc/apk/keys/official.pem': 'old key',
+        'etc/n1-build/apk-keys.sha256': hashlib.sha256(b'old key').hexdigest() + '  etc/apk/keys/official.pem\n',
         'etc/dropbear/authorized_keys': 'custom SSH key\n',
         'etc/hosts': 'custom host\n',
         'etc/homeproxy/resources/direct_list.txt': 'custom rule\n',
@@ -185,7 +200,8 @@ unmount_loop_auto
         'usr/bin/old-program': 'must not migrate',
     }.items():
         write(oldroot / name, content)
-    for mode in ['clean', 'keep', 'root-failure', 'fs-failure', 'boot-failure', 'delete-failure']:
+    for mode in ['clean', 'keep', 'keep-package', 'package-failure', 'owner-failure',
+                 'root-failure', 'fs-failure', 'boot-failure', 'delete-failure']:
         shutil.rmtree(live_boot, ignore_errors=True)
         live_boot.mkdir()
         write(live_boot / 'old-boot', 'original')
@@ -198,6 +214,12 @@ mkdir -p "$lock"
 oldroot=$6; mode=$7
 uuidgen() { echo new-root-uuid; }
 mkfs.btrfs() { echo formatted >>"$stage/calls"; }
+stat() {
+    if [[ "$2" == '%u:%g' ]]; then
+        if [[ "$mode" == owner-failure ]]; then echo 4242:0; else echo 0:0; fi
+    else command stat "$@"; fi
+}
+setfattr() { echo attributes >>"$stage/calls"; }
 sync() { :; }
 btrfs() {
     if [[ "$1 $2" == 'subvolume create' ]]; then mkdir -p "$3";
@@ -219,29 +241,55 @@ rm() {
     if [[ "$mode" == delete-failure && "${@: -1}" == */live-boot/old-boot ]]; then return 19; fi
     command rm "$@"
 }
-if [[ "$mode" == keep ]]; then install keep "$3"; else install clean "$3"; fi
+if [[ "$mode" == package-failure ]]; then
+    prepare_software() { die 'package unavailable'; }
+elif [[ "$mode" == keep-package ]]; then
+    prepare_software() {
+        prepared_root=$stage/prepared-root
+        mkdir -p "$prepared_root"/{root,etc,bin,sbin,lib,opt,usr,www}
+        cp -a "$image_root/etc/." "$prepared_root/etc/"
+        mkdir -p "$prepared_root/usr/bin"
+        echo restored >"$prepared_root/usr/bin/extra-app"
+        echo defaults >"$prepared_root/etc/config/extra-app"
+        : >"$stage/package-xattrs"
+        . "''' + str(PROJECT / 'files/common/usr/libexec/n1/packages.sh') + r'''"
+    }
+fi
+if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; else install clean "$3"; fi
 '''
         (stage / 'calls').unlink(missing_ok=True)
         result = subprocess.run(['bash', '-c', script, 'test', str(helper), str(stage),
                                  checksum(upload), str(image_root), str(runtime), str(oldroot), mode],
                                 capture_output=True, text=True, env=env)
+        if mode in ['package-failure', 'owner-failure']:
+            assert result.returncode != 0
+            assert not (stage / 'calls').exists(), 'Preflight failure must precede formatting'
+            assert (live_boot / 'old-boot').read_text() == 'original'
+            shutil.rmtree(stage / 'lock', ignore_errors=True)
+            continue
         assert (stage / 'calls').exists(), result.stderr
         calls = (stage / 'calls').read_text()
         installed = stage / 'new-root'
-        if mode in ['clean', 'keep']:
+        if mode in ['clean', 'keep', 'keep-package']:
             assert result.returncode == 0, result.stderr
             assert 'reboot' in calls
             assert (live_boot / 'boot.ini').read_text() == 'fixture'
             assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
-            if mode == 'keep':
+            if mode.startswith('keep'):
                 assert (installed / 'etc/config/network').read_text() == 'custom network\n'
+                assert (installed / 'etc/config/extra-app').read_text() == 'extra settings\n'
+                assert (installed / 'etc/extra-app.conf').read_text() == 'registered settings\n'
                 assert (installed / 'etc/homeproxy/resources/direct_list.txt').read_text() == 'custom rule\n'
                 assert (installed / 'etc/hosts').read_text() == 'custom host\n'
+                assert (installed / 'etc/apk/keys/official.pem').read_text() == 'new key'
                 assert 'root:custom-password:' in (installed / 'etc/shadow').read_text()
                 assert 'sing-box:!:' in (installed / 'etc/shadow').read_text()
                 assert 'root::' in (installed / '.snapshots/etc-000/shadow').read_text()
                 assert not (installed / 'etc/init.d/old-init').exists()
                 assert not (installed / 'usr/bin/old-program').exists()
+                if mode == 'keep-package':
+                    assert (installed / 'usr/bin/extra-app').read_text() == 'restored\n'
+                    assert 'attributes' in calls
             else:
                 assert 'root::' in (installed / 'etc/shadow').read_text()
         else:

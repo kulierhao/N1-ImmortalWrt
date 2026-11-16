@@ -147,22 +147,103 @@ inspect() {
     [[ $(sha256sum "$upload" | awk '{print $1}') == "$digest" ]] || die '上传文件发生变化，请重新校验'
     printf '%s\n' "$digest" >"$stage/verified"
 }
+
+prepare_software() {
+    . /usr/libexec/n1/packages.sh
+    prepared_root=''
+    package_count=0
+    [[ "$1" != keep ]] || n1_prepare_packages / "$image_root" "$stage"
+    if [[ -n "$prepared_root" ]]; then
+        local bytes capacity
+        bytes=$(du -sk "$prepared_root"/{root,etc,bin,sbin,lib,opt,usr,www} | awk '{s+=$1} END {printf "%.0f",s*1024}')
+        capacity=$(lsblk -bdn -o SIZE "$target")
+        [[ $capacity -gt $((bytes+268435456)) ]] || die '恢复软件后超过系统分区容量，已停止升级'
+    fi
+}
+
 preserve() {
-    local path
+    local path manifest ignored file owner uid gid account other
+    local account_root=${prepared_root:-$image_root}
+    local -A users=([0]=1) groups=([0]=1) registered=()
     # Keep settings, certificates and keys; never copy init scripts, package
     # databases, old binaries, fstab or the complete passwd/group files.
     local -a paths=()
-    for path in etc/config/{network,dhcp,firewall,system,dropbear,uhttpd,luci,homeproxy,argon,ttyd} \
+    for path in etc/config \
         etc/dropbear etc/homeproxy/certs etc/homeproxy/ruleset etc/homeproxy/rules \
         etc/homeproxy/userlist etc/homeproxy/userlist.txt etc/homeproxy/resources/direct_list.txt \
         etc/homeproxy/resources/proxy_list.txt etc/uhttpd.crt etc/uhttpd.key \
         etc/hosts etc/ethers etc/dnsmasq.conf etc/dnsmasq.d etc/nftables.d \
-        etc/firewall.user etc/crontabs/root root/.ssh; do
+        etc/firewall.user etc/crontabs/root root/.ssh etc/ssh etc/ssl/private \
+        etc/sysupgrade.conf etc/apk/repositories.d etc/apk/keys; do
         [[ ! -L /$path ]] || die "配置路径不允许使用符号链接：$path"
         [[ ! -e /$path ]] || paths+=("$path")
     done
-    tar -czpf "$stage/settings.tar.gz" -C / -- "${paths[@]}"
+    # Include package-declared configuration and user backup paths. Keep the
+    # firmware's generated mount and startup files out of the migration.
+    for manifest in /lib/apk/packages/*.conffiles_static; do
+        [[ -f "$manifest" ]] || continue
+        while read -r path ignored; do
+            path=${path#/}
+            if [[ -n "$path" && -e /$path ]]; then
+                paths+=("$path")
+                registered[$path]=1
+            fi
+        done <"$manifest"
+    done
+    for manifest in /etc/sysupgrade.conf /lib/upgrade/keep.d/*; do
+        [[ -f "$manifest" ]] || continue
+        while read -r path || [[ -n "$path" ]]; do
+            path=${path%%#*}; path=${path#/}
+            [[ -n "$path" ]] || continue
+            while IFS= read -r path; do paths+=("${path#/}"); done < <(compgen -G "/$path" || true)
+        done <"$manifest"
+    done
+    : >"$stage/settings.list0"
+    for path in "${paths[@]}"; do
+        while IFS= read -r -d '' file; do
+            file=${file#/}
+            case "$file" in
+                etc/config/fstab|etc/fstab|etc/rc.local*|etc/n1-build*|etc/apk/world|etc/apk/arch|\
+                etc/apk/config|etc/apk/repositories.d/distfeeds.list|etc/passwd|etc/group|etc/shadow|\
+                etc/banner|etc/profile*|etc/inittab|etc/init.d*|etc/rc.d*|etc/uci-defaults*|etc/hotplug.d*|\
+                etc/modules*|etc/modprobe.d*|bin*|sbin*|lib*|usr/bin*|usr/sbin*|usr/libexec/n1*|\
+                boot*|dev*|proc*|sys*|tmp*|var*) continue ;;
+            esac
+            if [[ "$file" == etc/apk/keys/* ]] && n1_is_base_key / "$file"; then continue; fi
+            if [[ "$file" == etc/apk/keys/* && -f "$account_root/$file" ]]; then
+                cmp -s "/$file" "$account_root/$file" || die "软件源密钥冲突：$file"
+            fi
+            if [[ "$file" == usr/lib/* && ${registered[$file]:-0} != 1 ]]; then continue; fi
+            [[ "$file" != *$'\n'* && "$file" != *$'\t'* && "$file" != ../* && "$file" != */../* ]] || die '备份路径不安全'
+            owner=$(stat -c '%u:%g' "/$file")
+            uid=${owner%:*}; gid=${owner#*:}
+            if [[ ${users[$uid]:-0} == 0 ]]; then
+                account=$(awk -F: -v id="$uid" '$3==id {print $1;exit}' /etc/passwd)
+                other=$(awk -F: -v name="$account" '$1==name {print $3;exit}' "$account_root/etc/passwd")
+                [[ -n "$account" && "$other" == "$uid" ]] || die "配置文件的账户编号不兼容，已停止升级：$file"
+                users[$uid]=1
+            fi
+            if [[ ${groups[$gid]:-0} == 0 ]]; then
+                account=$(awk -F: -v id="$gid" '$3==id {print $1;exit}' /etc/group)
+                other=$(awk -F: -v name="$account" '$1==name {print $3;exit}' "$account_root/etc/group")
+                [[ -n "$account" && "$other" == "$gid" ]] || die "配置文件的组编号不兼容，已停止升级：$file"
+                groups[$gid]=1
+            fi
+            printf '%s\0' "$file" >>"$stage/settings.list0"
+        done < <(find "/$path" -print0)
+    done
+    tar --null --no-recursion -czpf "$stage/settings.tar.gz" -C / -T "$stage/settings.list0"
     awk -F: '$1=="root" {print; n++} END {if(n!=1)exit 1}' /etc/shadow >"$stage/root.shadow"
+    n1_save_services / "$stage/services.list"
+    local bytes capacity config_bytes
+    if [[ -n "$prepared_root" ]]; then
+        bytes=$(du -sk "$prepared_root"/{root,etc,bin,sbin,lib,opt,usr,www} | awk '{s+=$1} END {printf "%.0f",s*1024}')
+    else
+        bytes=$(tar -tvzf "$payload/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+    fi
+    config_bytes=$(tar -tvzf "$stage/settings.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+    capacity=$(lsblk -bdn -o SIZE "$target")
+    [[ $capacity -gt $((bytes+config_bytes+67108864)) ]] || die '软件与配置超过系统分区容量，已停止升级'
 }
 
 clear_boot() (
@@ -175,6 +256,7 @@ install() {
     local keep=$1 expected=$2 mp=$stage/new-root bootbackup=$stage/boot-backup
     [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
     inspect "$expected"
+    prepare_software "$keep"
     [[ "$keep" != keep ]] || preserve
     rm -rf "$bootbackup"; mkdir "$bootbackup"
     tar -cpf "$bootbackup/boot.tar" -C /boot .
@@ -193,11 +275,16 @@ install() {
     mount -t btrfs -o compress=zstd:6 "$target" "$mp"
     root_mounted=1
     btrfs subvolume create "$mp/etc"
-    tar -xzpf "$payload/rootfs.tar.gz" -C "$mp"
+    if [[ -n "$prepared_root" ]]; then
+        (cd "$prepared_root"; tar -cpf - root etc bin sbin lib opt usr www) | tar -xpf - -C "$mp"
+    else
+        tar -xzpf "$payload/rootfs.tar.gz" -C "$mp"
+    fi
     (cd "$mp"; sha256sum -c "$payload/system-files.sha256" >&2)
     mkdir -p "$mp"/{.snapshots,.reserved,boot,dev,mnt,overlay,proc,rom,run,sys,tmp}
     chmod 1777 "$mp/tmp"
     ln -s lib "$mp/lib64"; ln -s tmp "$mp/var"
+    [[ -z "$prepared_root" ]] || (cd "$mp"; setfattr --restore="$stage/package-xattrs")
     [[ ! -f "$mp/etc/rc.local.orig" ]] || cp "$mp/etc/rc.local.orig" "$mp/etc/rc.local"
     rm -f "$mp/etc/first_run.sh" "$mp/etc/part_size" "$mp/etc/rc.local.orig"
     cat >"$mp/etc/fstab" <<EOF
@@ -228,6 +315,7 @@ EOF
         awk -F: 'NR==FNR {saved=$0; next} $1=="root" {$0=saved} {print}' "$stage/root.shadow" "$mp/etc/shadow" >"$mp/etc/shadow.new"
         chmod 600 "$mp/etc/shadow.new"; mv "$mp/etc/shadow.new" "$mp/etc/shadow"
         rm -f "$mp/etc/uci-defaults/zz-spadesv-n1"
+        n1_restore_services "$mp" "$stage/services.list"
     fi
     btrfs subvolume snapshot -r "$mp/etc" "$mp/.snapshots/etc-001"
     sync
@@ -262,7 +350,7 @@ EOF
         die '启动文件更新失败，已尝试恢复原启动文件；请勿强制断电'
     fi
     rm -f "$stage/settings.tar.gz" "$stage/root.shadow"
-    rm -rf "$stage/new-boot"
+    rm -rf "$stage/new-boot" "$stage/prepared-root"
     rm -f "$upload" "$stage/image.img" "$stage/verified" "$stage/rootfs.list" "$stage/boot.list"
     echo done >"$stage/state"
     rmdir "$lock"
@@ -292,22 +380,27 @@ main() {
             echo "$upload"
             ;;
         check)
+            [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
             mkdir "$lock" 2>/dev/null || die '已有升级任务'
             echo checking >"$stage/state"
-            (trap '' HUP; exec "$0" check-worker) >"$stage/upgrade.log" 2>&1 </dev/null &
+            (trap '' HUP; exec "$0" check-worker "$keep") >"$stage/upgrade.log" 2>&1 </dev/null &
             echo '正在校验'
             ;;
         check-worker)
             trap finish EXIT
+            rm -rf "$stage/prepared-root"
             inspect
-            printf '%s\n' "$version" "$commit" "$digest" >"$stage/info"
+            prepare_software "$keep"
+            [[ "$keep" != keep ]] || preserve
+            printf '%s\n' "$version" "$commit" "$digest" "$package_count" >"$stage/info"
+            printf '%s\n' "$keep" >"$stage/check-mode"
             close_image || die '镜像设备卸载失败'
             echo checked >"$stage/state"
             ;;
         start)
             [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
             [[ "$expected" =~ ^[0-9a-f]{64}$ && $(cat "$stage/verified") == "$expected" &&
-               $(cat "$stage/state") == checked ]] || die '请先上传并校验固件'
+               $(cat "$stage/state") == checked && $(cat "$stage/check-mode") == "$keep" ]] || die '请先上传并校验固件'
             mkdir "$lock" 2>/dev/null || die '已有升级任务'
             echo running >"$stage/state"
             (trap '' HUP; exec "$0" worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
@@ -315,6 +408,7 @@ main() {
             ;;
         worker)
             trap finish EXIT
+            rm -rf "$stage/prepared-root"
             install "$keep" "$expected"
             ;;
         status)

@@ -36,6 +36,7 @@ fetch "$argon/$ARGON_ZH" "$ib/packages/$ARGON_ZH"
 verify "$ARGON_ZH_SHA256" "$ib/packages/$ARGON_ZH"
 
 make -C "$ib" _check_keys package_index
+python3 "$project/tests/test_packages_real.py" "$ib/staging_dir/host/bin/apk"
 [[ -s "$ib/keys/local-private-key.pem" && -s "$ib/keys/local-public-key.pem" && -s "$ib/packages/packages.adb" ]] || {
     echo 'Local signed APK index was not generated; refusing to continue' >&2
     exit 1
@@ -124,6 +125,7 @@ grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 python3 "$project/scripts/customize-status.py" "$tree"
 python3 "$project/scripts/pin-packages.py" "$tree" "$ARGON_VERSION-r1"
 node "$project/tests/test_package_pins.js" "$tree/www/luci-static/resources/view/package-manager.js"
+(cd "$tree"; find etc/apk/keys -type f -exec sha256sum {} \;) >"$tree/etc/n1-build/apk-keys.sha256"
 
 # Retain official source identifiers for provenance.
 sed -i -E '/^DISTRIB_(SOURCEREPO|SOURCECODE|SOURCEBRANCH)=/d' "$tree/etc/openwrt_release"
