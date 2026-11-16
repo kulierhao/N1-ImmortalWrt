@@ -1,5 +1,5 @@
-name: Build N1 ImmortalWrt Native
-run-name: N1 Native · ImmortalWrt 25.12.2 · Flippy 6.12.117
+name: N1-ImmortalWrt
+run-name: N1-ImmortalWrt · ${{ inputs.publish && inputs.release_tag || '25.12.2' }}
 
 # Manual builds and releases.
 on:
