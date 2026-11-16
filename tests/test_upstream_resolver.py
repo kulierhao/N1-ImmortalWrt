@@ -64,19 +64,38 @@ else:
     raise AssertionError("Accepted prerelease kernel")
 kernel["prerelease"] = False
 
-argon = {"tag_name": "v3.1.4", "draft": False, "prerelease": False,
-         "assets": [asset("jerrykuku/luci-theme-argon", "v3.1.4",
-                          p + "-3.1.4-r1.apk")
-                    for p in ("luci-theme-argon", "luci-i18n-argon-config-zh-cn")]}
-selected = module.select_argon(argon)
-assert selected["package_version"] == "3.1.4-r1"
-argon["assets"][1]["name"] = "luci-i18n-argon-config-zh-cn-3.1.4-r2.apk"
+carbon = {"tag_name": "v1.1.6", "draft": False, "prerelease": False,
+          "assets": [asset("mrjoechen/luci-theme-carbon", "v1.1.6",
+                           "luci-theme-carbon-1.1.6-r1.apk"),
+                     asset("mrjoechen/luci-theme-carbon", "v1.1.6",
+                           "carbon-apk.pem", module.CARBON_KEY_SHA256)]}
+selected = module.select_carbon(carbon)
+assert selected["package_version"] == "1.1.6-r1"
+assert selected["apk"]["sha256"] == "a"*64
+carbon["assets"][1]["digest"] = "sha256:" + "b"*64
 try:
-    module.select_argon(argon)
+    module.select_carbon(carbon)
 except ValueError:
     pass
 else:
-    raise AssertionError("Accepted incompatible Argon revisions")
+    raise AssertionError("Accepted rotated Carbon signing key")
+carbon["assets"][1]["digest"] = "sha256:" + module.CARBON_KEY_SHA256
+carbon["assets"].append(dict(carbon["assets"][0]))
+try:
+    module.select_carbon(carbon)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted duplicate Carbon APK")
+carbon["assets"].pop()
+carbon["prerelease"] = True
+try:
+    module.select_carbon(carbon)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted prerelease Carbon")
+
 
 with tempfile.TemporaryDirectory() as temp:
     archive = Path(temp) / "kernel.tar.gz"
@@ -99,4 +118,4 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("Accepted kernel without N1 DTB")
 
-print("Latest stable Flippy 6.12 and paired Argon APK resolution checks passed.")
+print("Latest stable Flippy 6.12 and signed Carbon APK resolution checks passed.")

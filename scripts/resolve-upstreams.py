@@ -21,6 +21,8 @@ PROJECT = Path(__file__).resolve().parents[1]
 KERNEL_BRANCH = "6.12"
 FIRMWARE_INDEX = "https://downloads.immortalwrt.org/releases/"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")
+# Reviewed Carbon APK public key; a rotated key requires manual approval.
+CARBON_KEY_SHA256 = "c5187568040b024559e6dddbd752c4661455b0ccfb94a66b013f05eb28ef9a0b"
 
 
 def sha256(value):
@@ -59,37 +61,26 @@ def select_kernel(release):
     return result
 
 
-def select_argon(release):
+def select_carbon(release):
+    """Select one stable signed Carbon APK using the reviewed trust anchor."""
     if release.get("draft") or release.get("prerelease"):
-        raise ValueError("Argon stable release not available")
+        raise ValueError("Carbon stable release unavailable")
     tag = release.get("tag_name", "")
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
-        raise ValueError("Unexpected Argon stable version")
+        raise ValueError("Invalid Carbon stable release tag")
     version = tag[1:]
-    match_pattern = re.compile(
-        r"(luci-theme-argon|luci-i18n-argon-config-zh-cn)-" +
-        re.escape(version) + r"-r(\d+)\.apk\Z"
-    )
-    candidates = {}
-    for asset in release.get("assets", []):
-        match = match_pattern.fullmatch(asset["name"])
-        if match:
-            if match.group(1) in candidates:
-                raise ValueError("Duplicate Argon package in release")
-            candidates[match.group(1)] = (match.group(2), asset)
-    if set(candidates) != {"luci-theme-argon", "luci-i18n-argon-config-zh-cn"}:
-        raise ValueError("Argon release lacks paired APK v3 packages")
-    if candidates["luci-theme-argon"][0] != candidates["luci-i18n-argon-config-zh-cn"][0]:
-        raise ValueError("Argon theme and language revisions disagree")
-    revision = candidates["luci-theme-argon"][0]
-    return {
-        "version": version,
-        "package_version": version + "-r" + revision,
-        "theme": asset_info(candidates["luci-theme-argon"][1],
-                            "jerrykuku/luci-theme-argon", tag),
-        "zh": asset_info(candidates["luci-i18n-argon-config-zh-cn"][1],
-                         "jerrykuku/luci-theme-argon", tag)
-    }
+    pattern = re.compile(r"luci-theme-carbon-" + re.escape(version) + r"-r([0-9]+)\.apk\Z")
+    packages = [a for a in release.get("assets", []) if pattern.fullmatch(a["name"])]
+    keys = [a for a in release.get("assets", []) if a["name"] == "carbon-apk.pem"]
+    if len(packages) != 1 or len(keys) != 1:
+        raise ValueError("Missing or ambiguous Carbon APK/signing key")
+    apk = asset_info(packages[0], "mrjoechen/luci-theme-carbon", tag)
+    key = asset_info(keys[0], "mrjoechen/luci-theme-carbon", tag)
+    if key["sha256"] != CARBON_KEY_SHA256:
+        raise ValueError("Carbon signing key changed; manual trust review required")
+    revision = pattern.fullmatch(apk["name"]).group(1)
+    return {"version": version, "package_version": version + "-r" + revision,
+            "apk": apk, "key": key}
 
 
 def kernel_release(archive, version):
@@ -245,7 +236,7 @@ def resolve(project=PROJECT):
     checks = read_text(FIRMWARE_INDEX + version + "/targets/armsr/armv8/sha256sums")
     firmware = select_firmware(index, match.group(1), checks)
     kernel = select_kernel(api_release("ophub/kernel", "tags/kernel_flippy"))
-    argon = select_argon(api_release("jerrykuku/luci-theme-argon", "latest"))
+    carbon = select_carbon(api_release("mrjoechen/luci-theme-carbon", "latest"))
     packit = select_packit(api_branch("unifreq/openwrt_packit", "master"))
     archive = project / ".work" / ("kernel-" + kernel["version"] + ".tar.gz")
     download(kernel, archive)
@@ -256,12 +247,12 @@ def resolve(project=PROJECT):
         "KERNEL_VERSION": kernel["version"],
         "KERNEL_RELEASE": release,
         "KERNEL_SHA256": kernel["sha256"],
-        "ARGON_VERSION": argon["version"],
-        "ARGON_PACKAGE_VERSION": argon["package_version"],
-        "ARGON_THEME": argon["theme"]["name"],
-        "ARGON_THEME_SHA256": argon["theme"]["sha256"],
-        "ARGON_ZH": argon["zh"]["name"],
-        "ARGON_ZH_SHA256": argon["zh"]["sha256"],
+        "CARBON_VERSION": carbon["version"],
+        "CARBON_PACKAGE_VERSION": carbon["package_version"],
+        "CARBON_APK": carbon["apk"]["name"],
+        "CARBON_APK_SHA256": carbon["apk"]["sha256"],
+        "CARBON_KEY": carbon["key"]["name"],
+        "CARBON_KEY_SHA256": carbon["key"]["sha256"],
     }
     receipt = {
         "resolved_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -269,7 +260,7 @@ def resolve(project=PROJECT):
         "firmware": firmware,
         "packit": {"repository": "unifreq/openwrt_packit", "branch": "master", "commit": packit},
         "kernel": kernel | {"release": release},
-        "argon": argon,
+        "carbon": carbon,
         "immortalwrt_package_policy": "use native official repositories for the resolved stable release",
         "packit_policy": "resolve latest branch commit, apply N1 adaptations and fail on upstream drift",
     }
@@ -287,7 +278,7 @@ def write_resolution(project, resolved, receipt):
     print("Resolved ImmortalWrt", resolved["FIRMWARE_VERSION"],
           "Flippy", resolved["KERNEL_RELEASE"],
           "packit", resolved["PACKIT_COMMIT"],
-          "Argon", resolved["ARGON_PACKAGE_VERSION"], "(per-build versions and SHA256 locked)")
+          "Carbon", resolved["CARBON_PACKAGE_VERSION"], "(per-build versions and SHA256 locked)")
 
 
 if __name__ == "__main__":
