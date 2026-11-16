@@ -144,7 +144,7 @@ def integrate_view(source):
 \t\t\t\t\t]));
 \t\t\t\t\treturn node;
 \t\t\t\t}, this));
-\t\t}, s);
+\t\t}, s, this);
 \t\to = s.option(form.Button, 'showlist', _('Show current backup file list'));
 \t\to.inputstyle = 'action';
 \t\to.inputtitle = _('Open list...');
@@ -168,20 +168,17 @@ def integrate_acl(data):
     group = data["luci-mod-system-flash"]
     read, write = group["read"], group["write"]
     read["cgi-io"] = ["download"]
-    read["file"]["/.reserved/openwrt_config.tar.gz"] = ["read"]
-    read["file"]["/etc/amlogic_backup_list.conf"] = ["read"]
-    for path in list(read["file"]):
-        if path.startswith("/sbin/sysupgrade") or path == "/lib/upgrade/platform.sh":
-            del read["file"][path]
-    file_grants = write["file"]
-    for path in list(file_grants):
-        if path.startswith("/sbin/sysupgrade") or path in ("/tmp/firmware.bin", "/tmp/backup.tar.gz"):
-            del file_grants[path]
-    file_grants["/usr/libexec/n1/backup"] = ["exec"]
-    file_grants["/usr/libexec/n1/upgrade"] = ["exec"]
-    file_grants["/etc/amlogic_backup_list.conf"] = ["write"]
-    file_grants["/mnt/mmcblk*p4/.n1-upgrade/firmware.img.gz"] = ["write"]
-    file_grants["/tmp/n1-config.tar.gz"] = ["write"]
+    read["file"] = {
+        "/.reserved/openwrt_config.tar.gz": ["read"],
+        "/etc/amlogic_backup_list.conf": ["read"],
+    }
+    write["file"] = {
+        "/usr/libexec/n1/backup": ["exec"],
+        "/usr/libexec/n1/upgrade": ["exec"],
+        "/etc/amlogic_backup_list.conf": ["write"],
+        "/mnt/mmcblk*p4/.n1-upgrade/firmware.img.gz": ["write"],
+        "/tmp/n1-config.tar.gz": ["write"],
+    }
     write["ubus"].pop("system", None)
     assert "exec" in write["ubus"]["file"]
     return data

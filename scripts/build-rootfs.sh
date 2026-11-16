@@ -137,6 +137,9 @@ fi
 grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 
 python3 "$project/scripts/customize-status.py" "$tree"
+python3 "$project/tests/test_native_flash.py" \
+    "$tree/www/luci-static/resources/view/system/flash.js" \
+    "$tree/usr/share/rpcd/acl.d/luci-mod-system.json"
 python3 "$project/scripts/integrate-native-flash.py" "$tree"
 node --check "$tree/www/luci-static/resources/view/system/flash.js"
 (cd "$tree"; find etc/apk/keys -type f -exec sha256sum {} \;) >"$tree/etc/n1-build/apk-keys.sha256"

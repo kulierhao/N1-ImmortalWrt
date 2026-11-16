@@ -58,6 +58,7 @@ for mode in (0, 1):
             assert link.is_symlink() and link.resolve() == root / 'etc/init.d/n1-hardware'
         assert f"K510='{mode}'" in (root / 'etc/flippy-openwrt-release').read_text()
         assert './etc/homeproxy/certs/' in (root / 'etc/amlogic_backup_list.conf').read_text()
+        assert (root / 'etc/amlogic_backup_list.conf').read_bytes() == (project / 'files/common/etc/amlogic_backup_list.conf').read_bytes()
         assert (fixture / 'dist/native-audit.json').is_file()
         assert not (root / 'usr/sbin/openwrt-update-amlogic').exists()
         assert not (root / 'usr/sbin/openwrt-ddbr').exists()

@@ -97,6 +97,11 @@ qemu-aarch64 -L "$root" "$root/usr/bin/sing-box" version > "$project/dist/sing-b
 grep -Fq 'meson-gxl-s905d-phicomm-n1.dtb' "$temp/boot/uEnv.txt"
 backup_paths=(etc/homeproxy/certs/ etc/homeproxy/ruleset/
               etc/homeproxy/resources/direct_list.txt etc/homeproxy/resources/proxy_list.txt)
+cmp "$project/files/common/etc/amlogic_backup_list.conf" "$root/etc/amlogic_backup_list.conf"
+if grep -Eiq 'docker|adguardhome|openclash|transmission' "$root/usr/sbin/openwrt-backup"; then
+    echo 'Generic application backup defaults remain in N1 image' >&2
+    exit 1
+fi
 
 for path in "${backup_paths[@]}"; do
     grep -Fxq "./$path" "$root/etc/amlogic_backup_list.conf"

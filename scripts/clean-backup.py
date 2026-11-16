@@ -5,6 +5,17 @@ import sys
 p = Path(sys.argv[1])
 s = p.read_text()
 s = s.replace('#!/bin/bash\n', '#!/bin/bash\n# SPDX-FileCopyrightText: 2026 SpadesV (backup checks)\n', 1)
+a = s.index('# Customize backup list\n')
+b = s.index('\nerror_msg() {', a)
+s = s[:a] + '''# Project configuration paths; no generic application defaults.
+backup_list_conf="/etc/amlogic_backup_list.conf"
+[[ -s "$backup_list_conf" ]] || { echo "配置备份清单不存在" >&2; exit 1; }
+BACKUP_LIST=""
+while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%%#*}
+    BACKUP_LIST+="$line "
+done <"$backup_list_conf"
+''' + s[b:]
 a = s.index('    eval tar czf "${BACKUP_FILE}" "${BACKUP_LIST}" 2>/dev/null\n')
 b = s.index('\n}\n', a)
 s = s[:a] + '''    local -a paths=()
@@ -17,7 +28,7 @@ s = s[:a] + '''    local -a paths=()
     done
     [[ ${#paths[@]} -gt 0 ]] || error_msg "没有可备份的文件"
     local temporary="${BACKUP_FILE}.tmp"
-    if ! (umask 077; tar czpf "$temporary" -- "${paths[@]}"); then
+    if ! (umask 077; tar --dereference --hard-dereference -czpf "$temporary" -- "${paths[@]}"); then
         rm -f "$temporary"
         error_msg "备份失败，原备份未覆盖"
     fi

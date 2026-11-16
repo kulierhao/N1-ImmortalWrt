@@ -25,8 +25,8 @@ case "$1" in
                 ''|/*|../*|*/../*|*/..) die "配置归档包含不安全的文件路径" ;;
             esac
         done
-        if tar -tvzf "$incoming" | grep -Eq '^[lh]'; then
-            die "配置归档中存在不支持的链接"
+        if tar -tvzf "$incoming" | grep -Eq '^[^-d]'; then
+            die "配置归档中存在不支持的链接或特殊文件"
         fi
         tar -tzf "$incoming"
         ;;

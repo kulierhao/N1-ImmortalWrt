@@ -97,15 +97,9 @@ for name in ['S18n1-hardware', 'K89n1-hardware']:
     f.unlink(missing_ok=True)
     f.symlink_to('../init.d/n1-hardware')
 
-# Backup list comes from upstream, plus real HomeProxy user data. No app installation.
-s = (root / 'usr/sbin/openwrt-backup').read_text()
-match = re.findall(r"BACKUP_LIST='(.*?)'", s, re.S)
-assert len(match) == 1
-keep = match[0].replace(chr(92), '').split()
-keep += ['./etc/homeproxy/certs/', './etc/homeproxy/ruleset/',
-         './etc/homeproxy/resources/direct_list.txt', './etc/homeproxy/resources/proxy_list.txt',
-         './etc/sysctl.d/100-n1-lan.conf']
-(root / 'etc/amlogic_backup_list.conf').write_text(''.join(x + '\n' for x in dict.fromkeys(keep)))
+# Use the project's configuration list rather than upstream multi-app defaults.
+copy(project / 'files/common/etc/amlogic_backup_list.conf',
+     root / 'etc/amlogic_backup_list.conf')
 
 # All original presentation and LuCI sensor code must remain byte-for-byte unchanged.
 restored = {}

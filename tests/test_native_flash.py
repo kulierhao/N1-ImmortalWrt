@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 project = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -22,6 +23,7 @@ source = """'use strict';
 'require fs';
 'require ui';
 
+const isReadonlyView = false;
 const callSystemValidateFirmwareImage = rpc.declare({});
 function findStorageSize() {}
 
@@ -108,13 +110,30 @@ async function test(code, reject) {
     const ui = {
         showModal() {}, hideModal() { hidden++; },
         addNotification(...args) { notifications.push(args); },
-        awaitReconnect() { reconnects++; }
+        awaitReconnect() { reconnects++; },
+        createHandlerFn(context, method) {
+            assert(context && typeof context[method] === 'function');
+            return context[method].bind(context);
+        }
     };
     const E = () => ({ submit() { submitted++; } });
-    const view = new Function('view', 'fs', 'ui', 'E', '_', 'rpc', 'window', 'L', source)(
+    class Section {
+        option() { return { subsection: new Section() }; }
+        varargs(args, from) { return Array.from(args).slice(from); }
+        render() { return Promise.resolve({ appendChild() {} }); }
+    }
+    class JSONMap {
+        constructor() { this.sections = []; }
+        section() { const s = new Section(); this.sections.push(s); return s; }
+        render() { return Promise.all(this.sections.map(s => s.render())); }
+    }
+    const view = new Function('view', 'fs', 'ui', 'E', '_', 'rpc', 'window', 'L', 'form', 'n1Upgrade', source)(
         { extend: x => x }, api, ui, E, x => x,
         { getSessionID: () => 'session' }, { location: { host: '192.168.2.2' } },
-        { env: { cgi_base: '/cgi-bin' } });
+        { env: { cgi_base: '/cgi-bin' }, hasViewPermission: () => true,
+          bind: (fn, ctx, ...args) => fn.bind(ctx, ...args) },
+        { JSONMap, NamedSection: Section }, { handleUpload() {} });
+    await view.render();
     await view.handleRestoreConfirm({});
     assert.equal(reconnects, code === 0 && !reject ? 1 : 0);
     assert.equal(notifications.length, code === 0 && !reject ? 0 : 1);
@@ -137,4 +156,12 @@ async function test(code, reject) {
 result = subprocess.run(['node', '-e', runtime], input=json.dumps(patched),
                         capture_output=True, text=True)
 assert result.returncode == 0, result.stderr
+if len(sys.argv) == 3:
+    # Also exercise the actual LuCI sources selected by ImageBuilder.
+    actual = module.integrate_view(Path(sys.argv[1]).read_text())
+    actual_acl = module.integrate_acl(json.loads(Path(sys.argv[2]).read_text()))
+    assert actual_acl['luci-mod-system-flash']['write']['file'] == acl['write']['file']
+    result = subprocess.run(['node', '-e', runtime], input=json.dumps(actual),
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 print("Stock LuCI form preserved, single N1 backend routing and ACL isolation passed.")

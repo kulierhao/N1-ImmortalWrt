@@ -46,6 +46,9 @@ with tempfile.TemporaryDirectory() as temp:
     check(False)
     archive("./etc/config/escape", tarfile.LNKTYPE, "../../../../outside")
     check(False)
+    for kind in (tarfile.FIFOTYPE, tarfile.CHRTYPE, tarfile.BLKTYPE):
+        archive('etc/config/special', kind)
+        check(False)
     # The wrapper must return backend errors without scheduling a reboot.
     backend = base / 'vendor-backup'
     backend.write_text('#!/bin/sh\n[ "$N1_BACKUP_NO_REBOOT" = 1 ] || exit 9\nexit 7\n')

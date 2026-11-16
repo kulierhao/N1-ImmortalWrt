@@ -53,12 +53,21 @@ else: sys.exit(1)
     s=source.read_text();a=s.index('backup() {');b=s.index('\nrestore() {',a)
     block=s[a:b].replace('cd /','cd "$LIVE"')
     live=base/'live';live.mkdir();(live/'settings').write_text('configuration')
+    (live/'linked').symlink_to('settings')
+    os.link(live/'settings', live/'hardlinked')
     backup=base/'output';backup.mkdir()
     header='error_msg() { echo "$*" >&2; exit 1; };\n'
-    settings={**env,'LIVE':str(live),'BACKUP_DIR':str(backup),'BACKUP_FILE':str(backup/'config.tar.gz'),'BACKUP_LIST':'./settings ./optional-missing'}
+    settings={**env,'LIVE':str(live),'BACKUP_DIR':str(backup),'BACKUP_FILE':str(backup/'config.tar.gz'),'BACKUP_LIST':'./settings ./linked ./hardlinked ./optional-missing'}
     r=subprocess.run(['bash','-c',header+block+'\nbackup'],env=settings,capture_output=True,text=True)
     assert r.returncode==0,r.stderr
     subprocess.run(['tar','-tzf',str(backup/'config.tar.gz')],check=True,stdout=subprocess.DEVNULL)
+    # A generated backup contains file content, so its own restore checker
+    # accepts configurations stored behind symlinks and hard links.
+    with tarfile.open(backup/'config.tar.gz') as archive:
+        assert all(m.isfile() or m.isdir() for m in archive)
+        assert archive.extractfile('./linked').read()==b'configuration'
+        assert archive.extractfile('./hardlinked').read()==b'configuration'
+    assert not any(name in s.lower() for name in ('docker','openclash','adguardhome','transmission'))
     # A real tar failure cannot overwrite the previous valid backup.
     previous=(backup/'config.tar.gz').read_bytes()
     tool('tar','#!/bin/sh\nexit 2\n')

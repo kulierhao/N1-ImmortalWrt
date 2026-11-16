@@ -8,7 +8,7 @@ license notices when redistributing the code.
 
 Firmware components retain their upstream authors and licenses:
 OpenWrt, ImmortalWrt, unifreq/openwrt_packit, ophub, HomeProxy, sing-box,
-and luci-theme-argon.
+and luci-theme-carbon.
 
 The Btrfs firstboot script is derived from ophub's implementation.
 LuCI's translation hash and catalog implementation in customize-status.py
