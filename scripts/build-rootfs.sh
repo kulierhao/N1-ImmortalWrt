@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -Eeuo pipefail
+export LC_ALL=C
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source "$project/scripts/lib.sh"
+work=${N1_WORK_DIR:-"$project/.work/$N1_SYSTEM"}
+output="$project/dist"
+mkdir -p "$work" "$output"
+ib="$work/imagebuilder"
+archive="$work/imagebuilder.tar.zst"
+base="$IMAGEBUILDER_BASE"
+filename="$IMAGEBUILDER_NAME"
+fetch() { curl --fail --location --retry 3 --connect-timeout 30 --max-time 600 "$1" -o "$2"; }
+verify() { printf '%s  %s\n' "$1" "$2" | sha256sum -c -; }
+
+if [[ ! -f "$archive" ]]; then fetch "$base/$filename" "$archive"; fi
+verify "$IMAGEBUILDER_SHA256" "$archive"
+if [[ ! -d "$ib" ]]; then
+    tar --zstd -xf "$archive" -C "$work"
+    mv "$work/${filename%.tar.zst}" "$ib"
+fi
+mkdir -p "$ib/tmp" "$ib/files" "$ib/packages"
+# ImageBuilder's bundled LibreSSL cannot load the runner's OpenSSL 3 provider
+# modules. Use a minimal compatible config for key generation; keep all APK
+# signature verification enabled.
+export OPENSSL_CONF="$work/openssl-host.cnf"
+printf '%s\n' '# Minimal config for bundled ImageBuilder host crypto tools.' > "$OPENSSL_CONF"
+
+# ImageBuilder remains the package/dependency authority. No fabricated kmods,
+# dependency stripping, force-depends, or signature-check bypass is added here.
+# Use the official author's pinned APK v3 release, not the older feed package.
+# Argon 3.x includes its settings page; no legacy config plugin is downloaded.
+argon="https://github.com/jerrykuku/luci-theme-argon/releases/download/v$ARGON_VERSION"
+fetch "$argon/$ARGON_THEME" "$ib/packages/$ARGON_THEME"
+verify "$ARGON_THEME_SHA256" "$ib/packages/$ARGON_THEME"
+fetch "$argon/$ARGON_ZH" "$ib/packages/$ARGON_ZH"
+verify "$ARGON_ZH_SHA256" "$ib/packages/$ARGON_ZH"
+
+
+make -C "$ib" _check_keys package_index
+[[ -s "$ib/keys/local-private-key.pem" && -s "$ib/keys/local-public-key.pem" && -s "$ib/packages/packages.adb" ]] || {
+    echo 'Local signed APK index was not generated; refusing to continue' >&2
+    exit 1
+}
+
+cp -a "$project/files/common/." "$ib/files/"
+cp -a "$project/files/$N1_SYSTEM/." "$ib/files/"
+mkdir -p "$ib/files/etc/n1-build"
+cat "$project/config/common.env" "$project/config/$N1_SYSTEM/build.env" > "$ib/files/etc/n1-build/build.env"
+printf 'N1_SYSTEM=%s\n' "$N1_SYSTEM" >> "$ib/files/etc/n1-build/build.env"
+
+git -C "$project" rev-parse HEAD > "$ib/files/etc/n1-build/source-commit" 2>/dev/null || printf 'local-uncommitted\n' > "$ib/files/etc/n1-build/source-commit"
+chmod 0755 "$ib/files/etc/uci-defaults/zz-spadesv-n1" "$ib/files/usr/bin/n1-diagnose" "$ib/files/usr/libexec/n1/proxy-preset.sh"
+
+# Produce rootfs archives only. N1 images are made separately by Ophub.
+sed -i -E \
+    -e 's/^CONFIG_TARGET_ROOTFS_(CPIOGZ|EXT4FS|SQUASHFS)=y/# CONFIG_TARGET_ROOTFS_\1 is not set/' \
+    -e 's/^CONFIG_TARGET_IMAGES_GZIP=y/# CONFIG_TARGET_IMAGES_GZIP is not set/' "$ib/.config"
+grep -q '^CONFIG_TARGET_ROOTFS_TARGZ=y$' "$ib/.config"
+packages=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$project/config/common.packages" "$project/config/$N1_SYSTEM/packages.txt" | tr '\n' ' ')
+make -C "$ib" image PROFILE=generic PACKAGES="$packages" FILES="$ib/files" 2>&1 | tee "$output/imagebuilder.log"
+
+# Check resolved versions before packaging a candidate image.
+manifest_dir="$ib/bin/targets/armsr/armv8"
+mapfile -t manifests < <(find "$manifest_dir" -maxdepth 1 -type f -name '*.manifest' | sort)
+[[ ${#manifests[@]} -eq 1 ]] || {
+    echo 'Expected exactly one ImageBuilder manifest' >&2
+    exit 1
+}
+manifest="${manifests[0]}"
+manifest_version() {
+    awk -v pkg="$1" '$1 == pkg && $2 == "-" { print $3 }' "$manifest"
+}
+[[ "$(manifest_version luci-theme-argon)" == "$ARGON_VERSION-r1" ]] || {
+    echo "Unexpected Argon theme version in manifest: $(manifest_version luci-theme-argon)" >&2
+    exit 1
+}
+[[ "$(manifest_version luci-i18n-argon-config-zh-cn)" == "$ARGON_VERSION-r1" ]] || {
+    echo "Unexpected Argon Chinese translation version in manifest: $(manifest_version luci-i18n-argon-config-zh-cn)" >&2
+    exit 1
+}
+[[ -z "$(manifest_version luci-app-argon-config)" ]] || {
+    echo 'Legacy Argon config package present; refusing conflicting build' >&2
+    exit 1
+}
+for spec in "$PROXY_APP_PACKAGE:$PROXY_APP_VERSION" "$PROXY_CORE_PACKAGE:$PROXY_CORE_VERSION"; do
+    pkg=${spec%%:*}; expected=${spec#*:}
+    [[ "$(manifest_version "$pkg")" == "$expected" ]] || {
+        echo "Unexpected $pkg version: $(manifest_version "$pkg") (expected $expected)" >&2
+        exit 1
+    }
+done
+[[ -z "$(manifest_version luci-app-amlogic)" ]]
+[[ -z "$(manifest_version luci-i18n-amlogic-zh-cn)" ]]
+[[ -n "$(manifest_version autocore)" ]]
+[[ -n "$(manifest_version coremark)" ]]
+
+for pkg in luci-app-ttyd luci-i18n-ttyd-zh-cn btrfs-progs pv dosfstools e2fsprogs chattr uuidgen losetup tar blkid; do
+    [[ -n "$(manifest_version "$pkg")" ]] || {
+        echo "Required tool missing in manifest: $pkg" >&2
+        exit 1
+    }
+done
+
+mapfile -t roots < <(find "$manifest_dir" -maxdepth 1 -type f -name '*rootfs.tar.gz' ! -name '*-targz-rootfs.tar.gz')
+[[ ${#roots[@]} -eq 1 ]] || { echo 'Expected exactly one rootfs archive' >&2; exit 1; }
+tree="$work/rootfs-audit"
+[[ ! -e "$tree" ]] || { echo "Fresh work directory required: $tree exists" >&2; exit 1; }
+mkdir -p "$tree"
+tar -xzf "${roots[0]}" -C "$tree"
+
+# Preserve the tested default fallback when the configured hostname is empty.
+# Patch the unpacked rootfs, not upstream LuCI or the entire init script.
+system_init="$tree/etc/init.d/system"
+[[ -f "$system_init" ]] || { echo 'Missing system init script' >&2; exit 1; }
+if grep -Fq 'hostname:string:OpenWrt' "$system_init"; then
+    sed -i "s/hostname:string:OpenWrt/hostname:string:$DISTRIBUTION/" "$system_init"
+elif ! grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"; then
+    echo 'Unknown hostname fallback; refusing to patch' >&2
+    exit 1
+fi
+grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
+
+# Ophub reads these official source identifiers to label its image correctly.
+sed -i -E '/^DISTRIB_(SOURCEREPO|SOURCECODE|SOURCEBRANCH)=/d' "$tree/etc/openwrt_release"
+cat >> "$tree/etc/openwrt_release" <<EOF2
+DISTRIB_SOURCEREPO='$SOURCE_REPOSITORY'
+DISTRIB_SOURCECODE='$N1_SYSTEM'
+DISTRIB_SOURCEBRANCH='$FIRMWARE_VERSION'
+EOF2
+
+# Generic official .ko files are used only during dependency resolution.
+# Ophub replaces /lib/modules with matching N1 modules at packaging time.
+# Disable the generic kmods feed on the device to prevent later installation
+# of an official armsr module into the different Ophub runtime kernel.
+while IFS= read -r -d '' feed; do
+    sed -i '\|^[^#].*/kmods/|s|^|# Disabled on N1 (Ophub runtime kernel): |' "$feed"
+done < <(find "$tree/etc/apk" -type f \( -name '*.list' -o -name '*.conf' \) -print0)
+
+cp "$ib/.config" "$output/imagebuilder.config"
+find "$manifest_dir" -maxdepth 1 -type f -name '*.manifest' -exec cp {} "$output/" \;
+cp "$ib/files/etc/n1-build/build.env" "$output/build.env"
+cp "$ib/repositories" "$output/imagebuilder-repositories.txt"
+(cd "$ib"; find dl packages -type f -name '*.apk' -print0 | sort -z | xargs -0 -r sha256sum) > "$output/package-sha256sums.txt"
+python3 "$project/scripts/check-rootfs.py" "$tree" "$output/rootfs-audit.json"
+
+# A non-root extraction changes archive ownership. Restore root ownership
+# numerically when re-packing, as verified by the earlier N1 investigation.
+tar --numeric-owner --owner=0 --group=0 -czf "$output/n1-$N1_SYSTEM-$FIRMWARE_VERSION-rootfs.tar.gz" -C "$tree" .
+python3 - "$output/n1-$N1_SYSTEM-$FIRMWARE_VERSION-rootfs.tar.gz" <<'PY'
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as archive:
+    wrong = [m.name for m in archive if m.uid != 0 or m.gid != 0]
+assert not wrong, wrong[:10]
+PY
+echo 'Rootfs ready. This archive is not itself a bootable N1 disk image.'

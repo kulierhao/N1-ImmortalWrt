@@ -1,0 +1,49 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+# Apply a fixed policy, not a fixed clock. Kernel thermal protection stays active.
+START=18
+STOP=89
+
+set_logo() {
+    local led=/sys/class/leds/n1:white:status
+    [ -d "$led" ] || { logger -t n1-hardware 'N1 logo LED interface missing'; return 0; }
+    echo none > "$led/trigger"
+    if [ "$1" = on ]; then
+        cat "$led/max_brightness" > "$led/brightness"
+    else
+        echo 0 > "$led/brightness"
+    fi
+}
+
+start() {
+    set_logo on
+    . /etc/n1-build/build.env
+    local policy available failed=0
+    for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -d "$policy" ] || continue
+        available="$(cat "$policy/scaling_available_governors")"
+        case " $available " in
+            *" $CPU_GOVERNOR "*) ;;
+            *) logger -t n1-hardware "Governor unavailable: $CPU_GOVERNOR"; failed=1; continue ;;
+        esac
+        available="$(cat "$policy/scaling_available_frequencies")"
+        case " $available " in
+            *" $CPU_MIN_KHZ "*) ;;
+            *) logger -t n1-hardware "Minimum frequency unavailable: $CPU_MIN_KHZ"; failed=1; continue ;;
+        esac
+        case " $available " in
+            *" $CPU_MAX_KHZ "*) ;;
+            *) logger -t n1-hardware "Maximum frequency unavailable: $CPU_MAX_KHZ"; failed=1; continue ;;
+        esac
+        # First permit the full hardware range to avoid min/max ordering errors.
+        cat "$policy/cpuinfo_min_freq" > "$policy/scaling_min_freq" || failed=1
+        cat "$policy/cpuinfo_max_freq" > "$policy/scaling_max_freq" || failed=1
+        echo "$CPU_MAX_KHZ" > "$policy/scaling_max_freq" || failed=1
+        echo "$CPU_MIN_KHZ" > "$policy/scaling_min_freq" || failed=1
+        echo "$CPU_GOVERNOR" > "$policy/scaling_governor" || failed=1
+    done
+    [ "$failed" -eq 0 ] || logger -t n1-hardware 'CPU preset incomplete; inspect sysfs'
+}
+
+boot() { start; }
+stop() { set_logo on; }

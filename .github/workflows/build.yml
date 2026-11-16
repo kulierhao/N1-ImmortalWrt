@@ -1,0 +1,75 @@
+name: Build N1 ImmortalWrt Native
+run-name: N1 Native · ImmortalWrt 25.12.2 · Flippy 6.12.117
+
+# Only the owner manually pressing Run workflow starts a build.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: n1-native-firmware
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      N1_SYSTEM: immortalwrt
+      TZ: Asia/Shanghai
+      OPENSSL_CONF: /etc/ssl/openssl.cnf
+    steps:
+      - name: 检出项目
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 检查配置与源码
+        id: config
+        run: |
+          bash scripts/check-source.sh
+          source scripts/lib.sh
+          echo "ophub_commit=$OPHUB_COMMIT" >> "$GITHUB_OUTPUT"
+
+      - name: 准备构建环境
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential btrfs-progs dosfstools parted \
+            util-linux uuid-runtime zstd qemu-utils genisoimage squashfs-tools \
+            rsync curl jq python3 python3-yaml unzip tar gzip file binutils \
+            openssl fakeroot gawk gettext libncurses-dev libssl-dev \
+            xsltproc bzip2 xz-utils p7zip-full u-boot-tools
+
+      - name: 构建 ImmortalWrt 根文件系统
+        run: bash scripts/build-rootfs.sh
+
+      - name: 检出固定版本的成熟打包工具
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ophub/amlogic-s9xxx-openwrt
+          ref: ${{ steps.config.outputs.ophub_commit }}
+          path: .work/ophub
+          persist-credentials: false
+
+      - name: 使用 Flippy 配套内核打包并审计 N1 镜像
+        run: bash scripts/package-n1.sh .work/ophub
+
+      - name: 保存固件与构建记录
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: n1-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/release/
+            dist/*.json
+            dist/*.txt
+            dist/*.manifest
+            dist/*.config
+            dist/*.env
+            dist/*.log
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0

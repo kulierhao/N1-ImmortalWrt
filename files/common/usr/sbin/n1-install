@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Frontend only; retain the reviewed upstream eMMC installer.
+set -eu
+[ "$(id -u)" -eq 0 ] || { echo 'Run as root.' >&2; exit 1; }
+model="$(tr -d '\000' < /proc/device-tree/model)"
+case "$model" in *'Phicomm N1'*) ;; *) echo "Not a Phicomm N1: $model" >&2; exit 1 ;; esac
+rootdev="$(df / | awk 'NR==2 {print $1}')"
+case "$rootdev" in /dev/sd*[0-9]) ;; *) echo 'Boot this image from a USB drive before installing.' >&2; exit 1 ;; esac
+set -- /sys/block/mmcblk*/device/type
+count=0
+for path in "$@"; do
+    [ -f "$path" ] || continue
+    [ "$(cat "$path")" = MMC ] && count=$((count + 1))
+done
+[ "$count" -eq 1 ] || { echo 'Expected exactly one eMMC device.' >&2; exit 1; }
+[ -s /boot/dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb ]
+[ -s /lib/u-boot/u-boot-2015-phicomm-n1.bin ]
+echo 'This erases the internal eMMC. Back up existing data first.'
+printf 'Type ERASE to install this running N1 system: '
+read -r answer
+[ "$answer" = ERASE ] || exit 1
+# ID 101 is fixed and checked at build time. Do not replace the existing bootloader.
+exec /bin/bash /usr/sbin/openwrt-install-amlogic no 101 auto btrfs

@@ -1,0 +1,52 @@
+# Keep the official base and resolve real dependencies in ImageBuilder.
+luci
+luci-theme-bootstrap
+# Argon 3.x contains its own settings page; do not install old luci-app-argon-config.
+luci-theme-argon~3.1.4-r1
+luci-i18n-argon-config-zh-cn~3.1.4-r1
+luci-i18n-base-zh-cn
+luci-i18n-firewall-zh-cn
+luci-i18n-package-manager-zh-cn
+dnsmasq-full
+firewall4
+kmod-nft-offload
+nftables-json
+ip-full
+kmod-tun
+ca-bundle
+curl
+wget-ssl
+unzip
+bash
+block-mount
+btrfs-progs
+e2fsprogs
+chattr
+dosfstools
+pv
+uuidgen
+losetup
+tar
+blkid
+fdisk
+parted
+lsblk
+htop
+luci-app-ttyd
+luci-i18n-ttyd-zh-cn
+tcpdump
+ethtool
+zoneinfo-asia
+# Retained for the existing hardware/IRQ helper scripts, not SSH decoration.
+perlbase-essential
+perlbase-utf8
+perlbase-time
+perlbase-xsloader
+perlbase-file
+# N1 uses Ophub image replacement, not official generic sysupgrade/ASU.
+-luci-app-attendedsysupgrade
+-attendedsysupgrade-common
+# No dial-up interface is used by this dedicated bypass router.
+-luci-proto-ppp
+-ppp-mod-pppoe
+-ppp

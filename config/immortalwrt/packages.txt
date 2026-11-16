@@ -1,0 +1,5 @@
+luci-app-homeproxy
+luci-i18n-homeproxy-zh-cn
+sing-box
+coremark
+autocore

@@ -1,0 +1,95 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Run after distribution/Ophub defaults. This is a first-boot preset, not a
+# periodic override: later LuCI changes are retained.
+set -e
+. /etc/n1-build/build.env
+
+uci -q batch <<'UCI'
+set system.@system[0].hostname=''
+set system.@system[0].zonename='Asia/Shanghai'
+set system.@system[0].timezone='CST-8'
+set network.globals.packet_steering='1'
+set network.lan.proto='static'
+set network.lan.ipaddr='192.168.2.2'
+set network.lan.netmask='255.255.255.0'
+set network.lan.gateway='192.168.2.1'
+UCI
+uci -q delete network.lan.dns || true
+uci add_list network.lan.dns='192.168.2.1'
+# Preserve Ophub's hardware/bridge assignment. Remove unused WAN logical
+# interfaces, without changing the physical interface name.
+uci -q delete network.wan || true
+uci -q delete network.wan6 || true
+uci -q delete network.globals.ula_prefix || true
+
+uci -q batch <<'UCI'
+set dhcp.lan.ignore='1'
+set dhcp.lan.dhcpv4='disabled'
+set dhcp.lan.dhcpv6='disabled'
+set dhcp.lan.ra='disabled'
+set dhcp.lan.ndp='disabled'
+set luci.main.lang='zh_cn'
+set luci.main.mediaurlbase='/luci-static/argon'
+set firewall.@defaults[0].input='ACCEPT'
+set firewall.@defaults[0].output='ACCEPT'
+set firewall.@defaults[0].forward='ACCEPT'
+set firewall.@defaults[0].synflood_protect='0'
+set firewall.@defaults[0].syn_flood='0'
+set firewall.@defaults[0].drop_invalid='0'
+set firewall.@defaults[0].flow_offloading='1'
+set firewall.@defaults[0].flow_offloading_hw='0'
+set firewall.@defaults[0].fullcone='0'
+set firewall.@defaults[0].fullcone6='0'
+UCI
+
+# Locate the LAN zone by name, not by its anonymous section index.
+lan_zone=''
+for section in $(uci show firewall | sed -n 's/^firewall\.\([^=]*\)=zone$/\1/p'); do
+    if [ "$(uci -q get "firewall.$section.name")" = lan ]; then
+        lan_zone="$section"
+        break
+    fi
+done
+[ -n "$lan_zone" ] || { logger -t n1-preset 'LAN zone missing; preset not completed'; exit 1; }
+uci set "firewall.$lan_zone.input=ACCEPT"
+uci set "firewall.$lan_zone.output=ACCEPT"
+uci set "firewall.$lan_zone.forward=ACCEPT"
+uci set "firewall.$lan_zone.masq=0"
+
+# Same-subnet, single-port return path for routed public IPv4 traffic.
+# Keep LAN-to-LAN source addresses intact. This matches the actual LAN egress,
+# rather than relying on masquerading on an unused WAN zone.
+uci -q delete firewall.n1_bypass_snat || true
+uci -q batch <<'UCI'
+set firewall.n1_bypass_snat=nat
+set firewall.n1_bypass_snat.name='N1 single-port IPv4 return path'
+set firewall.n1_bypass_snat.src='lan'
+set firewall.n1_bypass_snat.src_ip='192.168.2.0/24'
+set firewall.n1_bypass_snat.dest_ip='!192.168.2.0/24'
+set firewall.n1_bypass_snat.proto='all'
+set firewall.n1_bypass_snat.family='ipv4'
+set firewall.n1_bypass_snat.target='MASQUERADE'
+UCI
+# Interfaces are resolved after the platform generated its network config.
+lan_device="$(uci -q get network.lan.device || true)"
+[ -n "$lan_device" ] || lan_device="$(uci -q get network.lan.ifname || true)"
+[ -n "$lan_device" ] || { logger -t n1-preset 'LAN device missing; preset not completed'; exit 1; }
+: > /etc/sysctl.d/100-n1-lan.conf
+for dev in $lan_device; do
+    # all/default alone do not reset an already existing physical interface.
+    printf 'net.ipv4.conf.%s.send_redirects=0\n' "$dev" >> /etc/sysctl.d/100-n1-lan.conf
+done
+
+/usr/libexec/n1/proxy-preset.sh "$lan_device"
+
+for package in system network dhcp luci firewall "$PROXY_SERVICE"; do
+    uci commit "$package"
+done
+/etc/init.d/system reload
+/etc/init.d/"$PROXY_SERVICE" enable
+/etc/init.d/n1-hardware enable
+# The selected proxy manager owns its core process.
+[ ! -x /etc/init.d/sing-box ] || /etc/init.d/sing-box disable
+logger -t n1-preset "N1 bypass preset applied; configure subscription in $PROXY_LABEL."
+exit 0

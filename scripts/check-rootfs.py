@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Validate real installed files, proxy contract and runtime maintenance tools."""
+import hashlib
+import json
+import os
+import re
+import shlex
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).absolute()
+report = Path(sys.argv[2])
+settings = {}
+for line in (root / 'etc/n1-build/build.env').read_text().splitlines():
+    if line.strip() and not line.startswith('#'):
+        key, value = line.split('=', 1)
+        settings[key] = shlex.split(value)[0] if value else ''
+assert settings['N1_SYSTEM'] == 'immortalwrt'
+assert settings['DISTRIBUTION'] == 'ImmortalWrt'
+release = {}
+for line in (root / 'etc/openwrt_release').read_text().splitlines():
+    if line.startswith(('DISTRIB_ID=', 'DISTRIB_RELEASE=')):
+        key, value = line.split('=', 1)
+        release[key] = shlex.split(value)[0]
+assert release['DISTRIB_ID'] == 'ImmortalWrt'
+assert release['DISTRIB_RELEASE'] == settings['FIRMWARE_VERSION']
+required = [
+    'usr/bin/sing-box', 'etc/init.d/homeproxy', 'etc/config/homeproxy',
+    'usr/libexec/n1/proxy-preset.sh', 'etc/uci-defaults/zz-spadesv-n1',
+    'usr/bin/n1-diagnose', 'www/cgi-bin/luci',
+    'usr/share/luci/menu.d/luci-app-homeproxy.json',
+    'etc/sysctl.d/99-n1-bypass.conf', 'usr/libexec/platform/packet-steering.sh',
+    'etc/modules.d/nft-offload', 'www/luci-static/argon/css/cascade.css',
+    'www/luci-static/resources/view/argon-config.js',
+    'usr/share/luci/menu.d/luci-app-argon-config.json', 'etc/config/argon',
+    'usr/bin/ttyd', 'usr/share/luci/menu.d/luci-app-ttyd.json',
+    'www/luci-static/resources/view/ttyd/term.js', 'bin/coremark', 'etc/coremark.sh',
+    'sbin/cpuinfo', 'usr/share/rpcd/ucode/luci',
+    'www/luci-static/resources/view/status/include/10_system.js',
+    'etc/init.d/n1-hardware', 'usr/sbin/n1-install',
+    'usr/share/luci/menu.d/n1-poweroff.json', 'usr/share/rpcd/acl.d/n1-poweroff.json',
+    'www/luci-static/resources/view/system/n1-poweroff.js',
+]
+for name in required:
+    assert (root / name).is_file(), f'Missing: {name}'
+for name in ['usr/share/luci/menu.d/luci-app-amlogic.json', 'etc/config/nikki',
+             'usr/libexec/mihomo', 'usr/sbin/pppd']:
+    assert not (root / name).exists(), f'Unexpected: {name}'
+assert {'nf_flow_table_inet', 'nft_flow_offload'} <= set(
+    (root / 'etc/modules.d/nft-offload').read_text().split())
+preset = (root / 'etc/uci-defaults/zz-spadesv-n1').read_text()
+for option, value in [('flow_offloading', '1'), ('flow_offloading_hw', '0')]:
+    assert f"set firewall.@defaults[0].{option}='{value}'" in preset
+
+# Resolve absolute target symlinks against the image, never against the host /.
+def target_file(path):
+    pending = list(path.relative_to(root).parts)
+    current, links = root, 0
+    while pending:
+        part = pending.pop(0)
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            if current != root:
+                current = current.parent
+            continue
+        current = current / part
+        if current.is_symlink():
+            links += 1
+            assert links <= 40, 'Symlink loop'
+            target = Path(os.readlink(current))
+            current = root if target.is_absolute() else current.parent
+            pending = [p for p in target.parts if p != '/'] + pending
+    return current if current.is_file() else None
+
+commands = ['btrfs', 'mkfs.btrfs', 'mkfs.fat', 'mkfs.ext4', 'fatlabel', 'chattr',
+            'pv', 'uuidgen', 'fdisk', 'parted', 'blkid', 'lsblk', 'losetup',
+            'mount', 'umount', 'tar', 'gzip', 'md5sum', 'sha256sum',
+            'awk', 'grep', 'sed', 'find', 'dd', 'sync', 'bash', 'curl', 'poweroff']
+runtime_tools = {}
+for command in commands:
+    candidates = [target_file(root / folder / command)
+                  for folder in ('bin', 'sbin', 'usr/bin', 'usr/sbin')]
+    found = next((p for p in candidates if p and p.stat().st_mode & 0o111), None)
+    assert found, f'Missing runtime executable: {command}'
+    runtime_tools[command] = str(found.relative_to(root))
+assert 'hostname:string:ImmortalWrt' in (root / 'etc/init.d/system').read_text()
+# IRQ helper still needs Perl; do not remove dependencies merely because SSH is simplified.
+for module in ['strict.pm', 'utf8.pm', 'Time/HiRes.pm', 'XSLoader.pm']:
+    assert list((root / 'usr/lib/perl5').glob('**/' + module)), module
+contract = '\n'.join(p.read_text(errors='replace')
+                     for folder in ['etc/homeproxy', 'www/luci-static/resources/view/homeproxy']
+                     for p in (root / folder).rglob('*') if p.is_file())
+for option in ['lan_proxy_mode', 'listen_interfaces', 'except_listed',
+               'redirect_tproxy', 'routing_port', 'china_dns_server']:
+    assert option in contract, f'HomeProxy contract changed: {option}'
+core = (root / 'usr/bin/sing-box').read_bytes()
+assert core[:4] == b'\x7fELF' and int.from_bytes(core[18:20], 'little') == 183
+# Verify the native LuCI path separately from the optional SSH presentation.
+rpc = (root / 'usr/share/rpcd/ucode/luci').read_text()
+status = (root / 'www/luci-static/resources/view/status/include/10_system.js').read_text()
+cpuinfo = (root / 'sbin/cpuinfo').read_text()
+assert 'getCPUInfo' in rpc and '/sbin/cpuinfo' in rpc and 'getCPUInfo' in status
+assert '/sys/devices/system/cpu/cpufreq' in cpuinfo
+assert '/sys/class/thermal' in cpuinfo and 'thermal_zone0/temp' in cpuinfo
+assert 'cpustat' not in rpc and '30-sysinfo' not in rpc
+for feed in [*(root / 'etc/apk').rglob('*.list'), *(root / 'etc/apk').rglob('*.conf')]:
+    assert not any(l and not l.startswith('#') and '/kmods/' in l
+                   for l in feed.read_text(errors='replace').splitlines())
+# These checks also run after platform packing, before publication.
+audit = root / 'etc/n1-build/native-audit.json'
+if audit.is_file():
+    native = json.loads(audit.read_text())
+    for name, digest in native['distribution_files_sha256'].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, name
+    assert not (root / 'etc/profile.d/30-sysinfo.sh').exists()
+    assert (root / 'etc/model_database.txt').read_text().count('\n') == 1
+result = {'status': 'static-checks-passed', 'system': 'immortalwrt',
+          'required_files': required, 'runtime_tools': runtime_tools,
+          'luci_sensor_path': 'native rpcd -> autocore /sbin/cpuinfo -> sysfs',
+          'runtime_tested': False}
+report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+print(json.dumps(result, ensure_ascii=False))

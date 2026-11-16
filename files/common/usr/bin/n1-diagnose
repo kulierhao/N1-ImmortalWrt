@@ -1,0 +1,41 @@
+#!/bin/sh
+# Read-only support output. Never print subscriptions, node credentials or keys.
+printf '\n== System ==\n'
+cat /etc/openwrt_release
+uname -r
+printf '\n== Preset ==\n'
+if [ -f /etc/uci-defaults/zz-spadesv-n1 ]; then
+    echo 'First-boot preset still present: inspect logread -e n1-preset'
+else
+    echo 'First-boot preset completed'
+fi
+printf '\n== LAN and routes ==\n'
+uci -q show network.lan
+ip -4 route show
+printf '\n== DHCP advertisements ==\n'
+uci -q show dhcp.lan
+printf '\n== Proxy mode (no secrets) ==\n'
+. /etc/n1-build/build.env
+if [ "$PROXY_SERVICE" = homeproxy ]; then
+    for key in routing_mode routing_port proxy_mode ipv6_support main_node; do
+        printf '%s=' "$key"
+        value="$(uci -q get "homeproxy.config.$key")"
+        printf '%s\n' "${value:-(empty)}"
+    done
+else
+    for option in config.enabled config.core_only proxy.tcp_mode proxy.udp_mode proxy.ipv6_proxy; do
+        printf '%s=' "$option"
+        uci -q get "nikki.$option" || true
+    done
+fi
+printf '\n== Service and package versions ==\n'
+/etc/init.d/"$PROXY_SERVICE" status
+apk list --installed 2>/dev/null | grep -E '^(sing-box|mihomo-meta|nikki|luci-app-nikki|luci-app-homeproxy|luci-i18n-homeproxy-zh-cn|luci-app-amlogic)[ -]'
+printf '\n== Firewall validation ==\n'
+fw4 check
+printf '\n== Kernel facilities ==\n'
+for module in nf_tables nft_tproxy nft_socket nf_tproxy_ipv4 nf_socket_ipv4 tun; do
+    [ ! -d "/sys/module/$module" ] || echo "$module: present"
+done
+printf '\n== Forwarding / redirects ==\n'
+sysctl net.ipv4.ip_forward net.ipv4.conf.all.send_redirects net.ipv4.conf.default.send_redirects
