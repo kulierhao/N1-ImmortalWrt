@@ -2,8 +2,8 @@
 luci
 luci-theme-bootstrap
 # Argon 3.x contains its own settings page; do not install old luci-app-argon-config.
-luci-theme-argon=3.1.4-r1
-luci-i18n-argon-config-zh-cn=3.1.4-r1
+luci-theme-argon
+luci-i18n-argon-config-zh-cn
 luci-i18n-base-zh-cn
 luci-i18n-firewall-zh-cn
 luci-i18n-package-manager-zh-cn

@@ -18,6 +18,10 @@ original = project / '.work/immortalwrt/rootfs-audit'
 pins = dict(line.split('=', 1) for line in
             (project / 'config/common.env').read_text().splitlines()
             if line and not line.startswith('#'))
+if os.environ.get('N1_RESOLVED_ENV'):
+    pins.update(dict(line.split('=', 1) for line in
+                     Path(os.environ['N1_RESOLVED_ENV']).read_text().splitlines()
+                     if line and not line.startswith('#')))
 assert root != Path('/') and boot != Path('/')
 assert (root / 'etc/config/homeproxy').is_file()
 assert (boot / 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb').is_file()

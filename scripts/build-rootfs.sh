@@ -5,6 +5,10 @@ set -Eeuo pipefail
 export LC_ALL=C
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$project/scripts/lib.sh"
+[[ -n "${N1_RESOLVED_ENV:-}" ]] || {
+    echo 'Resolve stable upstream versions before building (scripts/resolve-upstreams.py)' >&2
+    exit 1
+}
 work=${N1_WORK_DIR:-"$project/.work/$N1_SYSTEM"}
 output="$project/dist"
 mkdir -p "$work" "$output"
@@ -47,7 +51,7 @@ cp -a "$project/files/$N1_SYSTEM/." "$ib/files/"
 mkdir -p "$ib/files/usr/share/n1"
 cp "$project/NOTICE" "$ib/files/usr/share/n1/NOTICE"
 mkdir -p "$ib/files/etc/n1-build"
-cat "$project/config/common.env" "$project/config/$N1_SYSTEM/build.env" > "$ib/files/etc/n1-build/build.env"
+cat "$project/config/common.env" "$project/config/$N1_SYSTEM/build.env" "$N1_RESOLVED_ENV" > "$ib/files/etc/n1-build/build.env"
 printf 'N1_SYSTEM=%s\n' "$N1_SYSTEM" >> "$ib/files/etc/n1-build/build.env"
 
 git -C "$project" rev-parse HEAD > "$ib/files/etc/n1-build/source-commit" 2>/dev/null || printf 'local-uncommitted\n' > "$ib/files/etc/n1-build/source-commit"
@@ -58,7 +62,12 @@ sed -i -E \
     -e 's/^CONFIG_TARGET_ROOTFS_(CPIOGZ|EXT4FS|SQUASHFS)=y/# CONFIG_TARGET_ROOTFS_\1 is not set/' \
     -e 's/^CONFIG_TARGET_IMAGES_GZIP=y/# CONFIG_TARGET_IMAGES_GZIP is not set/' "$ib/.config"
 grep -q '^CONFIG_TARGET_ROOTFS_TARGZ=y$' "$ib/.config"
-packages=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$project/config/common.packages" "$project/config/$N1_SYSTEM/packages.txt" | tr '\n' ' ')
+# Lock only paired external Argon APKs. All remaining packages, especially
+# HomeProxy and sing-box, come from the selected ImmortalWrt release's feeds.
+packages=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$project/config/common.packages" "$project/config/$N1_SYSTEM/packages.txt" |
+    awk -v v="$ARGON_PACKAGE_VERSION" '
+        $0=="luci-theme-argon" || $0=="luci-i18n-argon-config-zh-cn" {print $0 "=" v; next}
+        {print}' | tr '\n' ' ')
 make -C "$ib" image PROFILE=generic PACKAGES="$packages" FILES="$ib/files" 2>&1 | tee "$output/imagebuilder.log"
 
 # Verify resolved package versions before packaging.
@@ -72,11 +81,11 @@ manifest="${manifests[0]}"
 manifest_version() {
     awk -v pkg="$1" '$1 == pkg && $2 == "-" { print $3 }' "$manifest"
 }
-[[ "$(manifest_version luci-theme-argon)" == "$ARGON_VERSION-r1" ]] || {
+[[ "$(manifest_version luci-theme-argon)" == "$ARGON_PACKAGE_VERSION" ]] || {
     echo "Unexpected Argon theme version in manifest: $(manifest_version luci-theme-argon)" >&2
     exit 1
 }
-[[ "$(manifest_version luci-i18n-argon-config-zh-cn)" == "$ARGON_VERSION-r1" ]] || {
+[[ "$(manifest_version luci-i18n-argon-config-zh-cn)" == "$ARGON_PACKAGE_VERSION" ]] || {
     echo "Unexpected Argon Chinese translation version in manifest: $(manifest_version luci-i18n-argon-config-zh-cn)" >&2
     exit 1
 }
@@ -84,12 +93,16 @@ manifest_version() {
     echo 'Legacy Argon config package present; refusing conflicting build' >&2
     exit 1
 }
-for spec in "$PROXY_APP_PACKAGE:$PROXY_APP_VERSION" "$PROXY_CORE_PACKAGE:$PROXY_CORE_VERSION"; do
-    pkg=${spec%%:*}; expected=${spec#*:}
-    [[ "$(manifest_version "$pkg")" == "$expected" ]] || {
-        echo "Unexpected $pkg version: $(manifest_version "$pkg") (expected $expected)" >&2
+# No hardcoded proxy versions: use the official ImmortalWrt package resolver,
+# then record the exact installed versions for audit and future comparisons.
+: >"$output/resolved-package-versions.txt"
+for pkg in "$PROXY_APP_PACKAGE" "$PROXY_CORE_PACKAGE" luci-theme-argon luci-i18n-argon-config-zh-cn; do
+    installed=$(manifest_version "$pkg")
+    [[ -n "$installed" ]] || {
+        echo "Missing required package in ImageBuilder manifest: $pkg" >&2
         exit 1
     }
+    printf '%s=%s\n' "$pkg" "$installed" >>"$output/resolved-package-versions.txt"
 done
 [[ -z "$(manifest_version luci-app-amlogic)" ]]
 [[ -z "$(manifest_version luci-i18n-amlogic-zh-cn)" ]]
@@ -123,7 +136,7 @@ fi
 grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 
 python3 "$project/scripts/customize-status.py" "$tree"
-python3 "$project/scripts/pin-packages.py" "$tree" "$ARGON_VERSION-r1"
+python3 "$project/scripts/pin-packages.py" "$tree" "$ARGON_PACKAGE_VERSION"
 python3 "$project/scripts/integrate-native-flash.py" "$tree"
 node --check "$tree/www/luci-static/resources/view/system/flash.js"
 node "$project/tests/test_package_pins.js" "$tree/www/luci-static/resources/view/package-manager.js"

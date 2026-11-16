@@ -117,7 +117,7 @@ for command in commands:
 assert any(target_file(root / folder / 'libz.so.1') for folder in ('lib', 'usr/lib')), \
     'zlib required by bundled module tools'
 world = (root / 'etc/apk/world').read_text().splitlines()
-argon_version = settings['ARGON_VERSION'] + '-r1'
+argon_version = settings.get('ARGON_PACKAGE_VERSION', settings['ARGON_VERSION'] + '-r1')
 assert 'luci-theme-argon=' + argon_version in world
 assert 'luci-i18n-argon-config-zh-cn=' + argon_version in world
 assert 'Pinned version' in (root / 'www/luci-static/resources/view/package-manager.js').read_text()

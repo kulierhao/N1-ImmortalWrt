@@ -5,6 +5,7 @@
 import hashlib
 import io
 import json
+import os
 import sys
 import struct
 import tarfile
@@ -14,6 +15,10 @@ archive, output = map(Path, sys.argv[1:3])
 pins = dict(line.split('=', 1) for line in
             (Path(__file__).resolve().parents[1] / 'config/common.env').read_text().splitlines()
             if line and not line.startswith('#'))
+if os.environ.get('N1_RESOLVED_ENV'):
+    pins.update(dict(line.split('=', 1) for line in
+                     Path(os.environ['N1_RESOLVED_ENV']).read_text().splitlines()
+                     if line and not line.startswith('#')))
 version, release = pins['KERNEL_VERSION'], pins['KERNEL_RELEASE']
 assert hashlib.sha256(archive.read_bytes()).hexdigest() == pins['KERNEL_SHA256'], 'Kernel archive hash mismatch'
 with tarfile.open(archive) as outer:
