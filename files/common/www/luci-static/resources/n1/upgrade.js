@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // SPDX-FileCopyrightText: 2026 SpadesV
 'use strict';
+'require baseclass';
 'require fs';
 'require ui';
 
@@ -55,7 +56,7 @@ function monitor(keep) {
     }, 2000);
 }
 
-return {
+return baseclass.extend({
     handleUpload: function() {
         const keep = E('input', { 'type': 'checkbox', 'checked': 'checked' });
         const upload = ui.createHandlerFn(this, function() {
@@ -92,7 +93,10 @@ return {
         ui.showModal(_('Firmware upgrade options'), [
             E('p', {}, E('label', {}, [keep, ' ', _('Keep packages and settings')])),
             E('p', {}, _('Additional packages are checked and restored before switching systems. Data on EMMC_SHARED is preserved.')),
-            E('button', { 'class': 'btn cbi-button-action', 'click': upload }, _('Upload firmware'))
+            E('div', { 'class': 'right' }, [
+                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')), ' ',
+                E('button', { 'class': 'btn cbi-button-action', 'click': upload }, _('Upload firmware'))
+            ])
         ]);
     }
-};
+});

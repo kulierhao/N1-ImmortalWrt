@@ -6,10 +6,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,
     '../files/common/www/luci-static/resources/n1/upgrade.js'), 'utf8');
+assert.match(source, /'require baseclass';/);
 
 async function test(keep, fail) {
     const calls = [];
     const inputs = [];
+    let extensions = 0;
+    const baseclass = { extend: members => { extensions++; return members; } };
     let modal;
     const E = (tag, attrs, children) => {
         const node = { tag, attrs, children, checked: !!attrs.checked };
@@ -34,8 +37,9 @@ async function test(keep, fail) {
     } };
     const window = { setInterval: () => 1, clearInterval: () => {},
         setTimeout: () => {}, location: { host: '192.168.2.2' } };
-    const view = new Function('fs', 'ui', 'E', '_', 'window', source)(
-        api, ui, E, x => x, window);
+    const view = new Function('baseclass', 'fs', 'ui', 'E', '_', 'window', source)(
+        baseclass, api, ui, E, x => x, window);
+    assert.equal(extensions, 1, 'LuCI module must extend baseclass');
     view.handleUpload();
     const tree = modal.children;
     assert.equal(inputs.length, 1);
@@ -49,7 +53,13 @@ async function test(keep, fail) {
         if (node.tag === 'button' && node.children === title) return node;
         return button(node.children, title);
     }
-    await button(tree, 'Upload firmware').attrs.click();
+    assert.equal(modal.title, 'Firmware upgrade options');
+    button(tree, 'Cancel').attrs.click();
+    assert.equal(modal, null);
+    assert.equal(calls.length, 0, 'Cancelling options must not prepare or upload firmware');
+    view.handleUpload();
+    inputs[inputs.length - 1].checked = keep;
+    await button(modal, 'Upload firmware').attrs.click();
     assert(calls.some(args => args[0] === 'check' && args[1] === (keep ? 'keep' : 'clean')));
     assert(!calls.some(args => args[0] === 'start'));
     if (fail) {
@@ -60,7 +70,7 @@ async function test(keep, fail) {
     button(modal, 'Cancel').attrs.click();
     assert(!calls.some(args => args[0] === 'start'));
     view.handleUpload();
-    inputs[1].checked = keep;
+    inputs[inputs.length - 1].checked = keep;
     await button(modal, 'Upload firmware').attrs.click();
     await button(modal, 'Upgrade firmware').attrs.click();
     assert.deepEqual(calls.find(args => args[0] === 'start'),
