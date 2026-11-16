@@ -53,7 +53,7 @@
 > ⚠️ **警告**：安装将重新分区并**彻底清除 eMMC 中的原有系统、配置和数据**，请提前备份。安装仅使用固件出厂内容，默认保留现有底层引导。
 
 1. **准备镜像**：下载固件及 `SHA256SUMS`，校验 `.img.gz` 文件。
-2. **U盘引导**：将镜像写入 U 盘，从 U 盘启动 N1 并确认系统运行正常。
+2. **U盘引导**：使用 [Rufus](https://rufus.ie/zh/#download) 或 [balenaEtcher](https://etcher.balena.io/#download-etcher) 等工具将镜像写入 U 盘，从 U 盘启动 N1 并确认系统运行正常。
 3. **执行脚本**：通过 SSH 登录 N1，执行以下安装命令：
    
    ```bash
