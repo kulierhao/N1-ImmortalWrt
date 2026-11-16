@@ -63,6 +63,26 @@ model = '11:Phicomm N1:s905d:meson-gxl-s905d-phicomm-n1.dtb:u-boot-n1.bin:NA:/li
     "KERNEL_BRANCHES='mainline:all:>=:5.4'\nUBOOT_OVERLOAD='u-boot-n1.bin'\n")
 assert uuid in (root / 'etc/fstab').read_text()
 assert uuid in (boot / 'uEnv.txt').read_text()
+# USB and eMMC boot scripts both load FDT from uEnv.txt. Keep only that
+# reviewed N1 tree before the factory boot archive and checksums are made.
+dtb_dir = boot / 'dtb'
+n1_dtb = dtb_dir / 'amlogic/meson-gxl-s905d-phicomm-n1.dtb'
+assert not dtb_dir.is_symlink() and not n1_dtb.parent.is_symlink()
+assert n1_dtb.is_file() and not n1_dtb.is_symlink()
+env_file = boot / 'uEnv.txt'
+env_text = env_file.read_text()
+assert re.findall(r'^FDT=(\S+)$', env_text, re.M) == [
+    '/dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb'
+], 'Unknown N1 device-tree selection'
+for entry in sorted(dtb_dir.rglob('*'), key=lambda p: len(p.parts), reverse=True):
+    if entry in (n1_dtb, n1_dtb.parent):
+        continue
+    if entry.is_symlink() or entry.is_file():
+        entry.unlink()
+    else:
+        entry.rmdir()
+env_file.write_text('\n'.join(line for line in env_text.splitlines()
+                              if not line.lstrip().startswith('#')) + '\n')
 # Keep only N1 overloads on BOOT and the reviewed vendor candidate in /lib/u-boot.
 for f in boot.glob('u-boot-*.bin'):
     if f.name != 'u-boot-n1.bin':

@@ -51,7 +51,17 @@ for mode in (0, 1):
             write(root / name, b'unchanged presentation fixture\n')
             write(original / name, b'unchanged presentation fixture\n')
         write(boot / 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb', b'fixture')
-        write(boot / 'uEnv.txt', b'fixture-uuid\n')
+        write(boot / 'dtb/amlogic/meson-gxl-s905d-phicomm-n1-thresh.dtb', b'unused')
+        write(boot / 'dtb/amlogic/other-board.dtbo', b'unused overlay')
+        write(boot / 'dtb/rockchip/other-board.dtb', b'unused platform')
+        write(boot / 'dtb/README', b'unused')
+        outside = base / 'outside'
+        write(outside / 'sentinel', b'keep outside tree')
+        (boot / 'dtb/linked').symlink_to(outside, target_is_directory=True)
+        write(boot / 'uEnv.txt', b'LINUX=/zImage\nINITRD=/uInitrd\n'
+              b'FDT=/dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb\n'
+              b'#FDT=/dtb/amlogic/meson-gxl-s905d-phicomm-n1-thresh.dtb\n'
+              b'APPEND=root=UUID=fixture-uuid rootfstype=btrfs\n')
         write(boot / 'zImage', b'\0'*8 + (bytes.fromhex('00000801') if mode == 0 else b'\0'*4))
         overload = (packit / 'files/meson_btld/without_fip/u-boot-n1.bin').read_bytes()
         write(boot / 'u-boot-n1.bin', overload)
@@ -68,6 +78,11 @@ for mode in (0, 1):
             link = root / 'etc/rc.d' / name
             assert link.is_symlink() and link.resolve() == root / 'etc/init.d/n1-hardware'
         assert f"K510='{mode}'" in (root / 'etc/flippy-openwrt-release').read_text()
+        assert sorted(str(p.relative_to(boot / 'dtb')) for p in (boot / 'dtb').rglob('*')) == [
+            'amlogic', 'amlogic/meson-gxl-s905d-phicomm-n1.dtb']
+        assert (boot / 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb').read_bytes() == b'fixture'
+        assert (outside / 'sentinel').read_bytes() == b'keep outside tree'
+        assert 'thresh' not in (boot / 'uEnv.txt').read_text()
         assert './etc/homeproxy/certs/' in (root / 'etc/amlogic_backup_list.conf').read_text()
         assert (root / 'etc/amlogic_backup_list.conf').read_bytes() == (project / 'files/common/etc/amlogic_backup_list.conf').read_bytes()
         assert (fixture / 'dist/native-audit.json').is_file()

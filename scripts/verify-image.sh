@@ -30,10 +30,12 @@ mount -o ro "${loop}p1" "$temp/boot"
 root="$temp/root"
 # The USB installer must use verified factory content, not the live USB root.
 (cd "$root/.factory"; sha256sum -c SHA256SUMS)
+(cd "$temp/boot"; sha256sum -c "$root/.factory/boot-files.sha256")
 tar -tzf "$root/.factory/rootfs.tar.gz" >/dev/null
 tar -tzf "$root/.factory/boot.tar.gz" >/dev/null
-python3 - "$root/.factory/rootfs.tar.gz" <<'PYFACTORY'
+python3 - "$root/.factory/rootfs.tar.gz" "$root/.factory/boot.tar.gz" "$temp/boot" <<'PYFACTORY'
 import sys,tarfile
+from pathlib import Path
 with tarfile.open(sys.argv[1]) as archive:
     names=set(archive.getnames())
     assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
@@ -41,6 +43,13 @@ with tarfile.open(sys.argv[1]) as archive:
     assert not any(n.startswith(('root/.ssh','root/.ash_history','etc/dropbear/dropbear_','etc/ssh/ssh_host_')) for n in names)
     wrong = [(m.name, m.uid, m.gid) for m in archive if m.uid != 0 or m.gid != 0]
     assert not wrong, 'Unexpected factory file owners: ' + repr(wrong[:10])
+expected = 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb'
+boot = Path(sys.argv[3])
+assert sorted(str(p.relative_to(boot)) for p in (boot / 'dtb').rglob('*') if not p.is_dir()) == [expected], 'Unexpected BOOT device-tree files'
+with tarfile.open(sys.argv[2]) as archive:
+    trees = [m.name.removeprefix('./') for m in archive
+             if not m.isdir() and m.name.removeprefix('./').startswith('dtb/')]
+    assert trees == [expected], 'Unexpected factory device-tree files'
 PYFACTORY
 # Btrfs firstboot recovery requires this initial read-only Btrfs snapshot.
 btrfs subvolume list "$root" | grep -Eq 'path \.snapshots/etc-000$'
