@@ -74,7 +74,7 @@ emmc
 4. 核对提示后输入 `yes`，等待安装完成。
 5. 正常关机，断电并移除 U 盘，再上电从 eMMC 启动。
 
-安装自动选择 N1，无需输入机型编号或选择文件系统。引导分区 `EMMC_BOOT` 使用 FAT32，系统分区 `EMMC_ROOTFS1`、`EMMC_ROOTFS2` 和数据分区 `EMMC_SHARED` 均使用 Btrfs。
+无需选择机型和文件系统：引导分区 `EMMC_BOOT` 使用 FAT32，系统分区 `EMMC_ROOTFS1`、`EMMC_ROOTFS2` 和数据分区 `EMMC_SHARED` 均使用 Btrfs。
 
 安装使用固件出厂内容，不继承 U 盘上的密码、订阅、配置或后装软件。首次登录 eMMC 系统后重新设置密码。
 
