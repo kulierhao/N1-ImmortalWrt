@@ -3,13 +3,21 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Rewire the stock LuCI flash view without changing its native form layout."""
 import json
+import re
 import sys
 from pathlib import Path
 
 def replace_between(source, first, last, replacement):
-    if source.count(first) != 1 or source.count(last) != 1:
+    # LuCI feeds ship jsmin output, while source checkouts retain formatting.
+    # Match the same named boundaries in both, keeping uniqueness/order guards.
+    def matches(anchor):
+        pattern = ''.join(r'\s*' if part.isspace() else re.escape(part)
+                          for part in re.split(r'(\s+)', anchor) if part)
+        return list(re.finditer(pattern, source))
+    starts, ends = matches(first), matches(last)
+    if len(starts) != 1 or len(ends) != 1:
         raise ValueError("Unknown LuCI layout: " + first[:80])
-    a, b = source.index(first), source.index(last)
+    a, b = starts[0].start(), ends[0].start()
     if a >= b:
         raise ValueError("Unexpected LuCI function order")
     return source[:a] + replacement + source[b:]

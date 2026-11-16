@@ -4,6 +4,7 @@
 """Guard the native LuCI appearance and isolate the N1 maintenance backend."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -153,9 +154,11 @@ async function test(code, reject) {
     await test(0, false); await test(1, false); await test(0, true);
 })().catch(e => { console.error(e); process.exit(1); });
 '''
-result = subprocess.run(['node', '-e', runtime], input=json.dumps(patched),
-                        capture_output=True, text=True)
-assert result.returncode == 0, result.stderr
+compact = re.sub(r'\s*([=(){},:;\[\]])\s*', r'\1', source).strip()
+for variant in (patched, module.integrate_view(compact)):
+    result = subprocess.run(['node', '-e', runtime], input=json.dumps(variant),
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 if len(sys.argv) == 3:
     # Also exercise the actual LuCI sources selected by ImageBuilder.
     actual = module.integrate_view(Path(sys.argv[1]).read_text())
