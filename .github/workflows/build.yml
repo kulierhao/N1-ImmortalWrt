@@ -52,7 +52,9 @@ jobs:
           persist-credentials: false
 
       - name: 检查安装模式与引导默认行为
-        run: python3 tests/test_install_modes.py .work/flippy/files/openwrt-install-amlogic
+        run: |
+          python3 tests/test_install_modes.py .work/flippy/files/openwrt-install-amlogic
+          python3 tests/test_finalize.py .work/flippy
 
       - name: 构建 ImmortalWrt 根文件系统
         run: bash scripts/build-rootfs.sh

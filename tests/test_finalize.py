@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Execute the complete finalizer on temporary files, without disk operations."""
+import os
+import runpy
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+project = Path(__file__).resolve().parents[1]
+packit = Path(sys.argv[1]).resolve()
+for mode in (0, 1):
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        fixture = base / 'project'
+        root = base / 'root'
+        boot = base / 'boot'
+        original = fixture / '.work/immortalwrt/rootfs-audit'
+        for name in ['scripts', 'files']:
+            shutil.copytree(project / name, fixture / name)
+        (fixture / 'dist').mkdir()
+        def write(path, data):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        write(root / 'etc/config/homeproxy', b'fixture\n')
+        write(root / 'etc/n1-build/fixture', b'')
+        write(root / 'etc/fstab', b'fixture-uuid\n')
+        write(root / 'etc/shadow', b'root::0:0:99999:7:::\n')
+        write(root / 'etc/first_run.sh', b'#!/bin/sh\nexit 0\n')
+        write(root / 'etc/init.d/n1-hardware', b'#!/bin/sh\nexit 0\n')
+        for name in ['etc/rc.local', 'etc/rc.local.orig']:
+            write(root / name, b'#!/bin/sh\nexit 0\n')
+        names = ['etc/banner', 'etc/profile', 'etc/passwd', 'usr/libexec/login.sh',
+                 'sbin/cpuinfo', 'usr/share/rpcd/ucode/luci',
+                 'www/luci-static/resources/view/status/include/10_system.js']
+        for name in names:
+            write(root / name, b'unchanged presentation fixture\n')
+            write(original / name, b'unchanged presentation fixture\n')
+        write(boot / 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb', b'fixture')
+        write(boot / 'uEnv.txt', b'fixture-uuid\n')
+        write(boot / 'zImage', b'\0'*8 + (bytes.fromhex('00000801') if mode == 0 else b'\0'*4))
+        overload = (packit / 'files/meson_btld/without_fip/u-boot-n1.bin').read_bytes()
+        write(boot / 'u-boot-n1.bin', overload)
+        if mode:
+            write(boot / 'u-boot.ext', overload)
+        write(root / 'lib/u-boot/u-boot-2015-phicomm-n1.bin',
+              (packit / 'files/s905d/u-boot-2015-phicomm-n1.bin').read_bytes())
+        # Ownership needs root on CI; mock only chown in this unprivileged file test.
+        with patch.dict(os.environ, {'N1_PROJECT': str(fixture)}), \
+             patch.object(sys, 'argv', ['finalize', str(root), str(boot), str(packit), 'fixture-uuid']), \
+             patch('os.chown'):
+            runpy.run_path(str(fixture / 'scripts/finalize-flippy.py'), run_name='__main__')
+        for name in ['S18n1-hardware', 'K89n1-hardware']:
+            link = root / 'etc/rc.d' / name
+            assert link.is_symlink() and link.resolve() == root / 'etc/init.d/n1-hardware'
+        assert f"K510='{mode}'" in (root / 'etc/flippy-openwrt-release').read_text()
+        assert './etc/homeproxy/certs/' in (root / 'etc/amlogic_backup_list.conf').read_text()
+        assert (fixture / 'dist/native-audit.json').is_file()
+print('Complete finalizer passed for both boot modes; real disk/runtime checks remain in CI.')

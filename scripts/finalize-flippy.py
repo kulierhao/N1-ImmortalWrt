@@ -87,7 +87,7 @@ rcd.mkdir(exist_ok=True)
 for name in ['S18n1-hardware', 'K89n1-hardware']:
     f = rcd / name
     f.unlink(missing_ok=True)
-    f.symlink('../init.d/n1-hardware')
+    f.symlink_to('../init.d/n1-hardware')
 
 # Backup list comes from upstream, plus real HomeProxy user data. No app installation.
 s = (root / 'usr/sbin/openwrt-backup').read_text()
