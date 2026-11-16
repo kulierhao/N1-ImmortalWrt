@@ -4,6 +4,7 @@
 """Guard the native LuCI appearance and isolate the N1 maintenance backend."""
 import importlib.util
 from pathlib import Path
+import subprocess
 
 project = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -39,6 +40,9 @@ return view.extend({
 });
 """
 patched = module.integrate_view(source)
+syntax = subprocess.run(['node', '--check', '-'], input=patched,
+                        capture_output=True, text=True)
+assert syntax.returncode == 0, syntax.stderr
 for item in ("'require n1.upgrade as n1Upgrade';",
              "L.bind(n1Upgrade.handleUpload, n1Upgrade)",
              "new form.JSONMap", "form.SectionValue",

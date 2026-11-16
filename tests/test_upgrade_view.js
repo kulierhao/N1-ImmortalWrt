@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,
-    '../files/common/www/luci-static/resources/view/system/n1-upgrade.js'), 'utf8');
+    '../files/common/www/luci-static/resources/n1/upgrade.js'), 'utf8');
 
 async function test(keep, fail) {
     const calls = [];
@@ -60,6 +60,7 @@ async function test(keep, fail) {
     button(modal, 'Cancel').attrs.click();
     assert(!calls.some(args => args[0] === 'start'));
     view.handleUpload();
+    inputs[1].checked = keep;
     await button(modal, 'Upload firmware').attrs.click();
     await button(modal, 'Upgrade firmware').attrs.click();
     assert.deepEqual(calls.find(args => args[0] === 'start'),
