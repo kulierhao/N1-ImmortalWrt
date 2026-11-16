@@ -1,0 +1,34 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+# Copyright (C) 2021- ophub, https://github.com/ophub/amlogic-s9xxx-openwrt
+# Btrfs /etc recovery, derived from that project's firstboot script.
+set -euo pipefail
+cd /
+snapshot=/.snapshots/etc-000
+[[ $(id -u) == 0 ]] || { echo '请使用 root 执行。' >&2; exit 1; }
+btrfs property get -ts "$snapshot" ro | grep -qx 'ro=true' || {
+    echo '初始只读快照不可用，已停止恢复。' >&2; exit 1;
+}
+printf '是否恢复出厂配置？[yes/no]（默认：no）：'
+answer=''
+read -r answer || exit 1
+[[ "$answer" == yes ]] || { echo '已取消恢复。'; exit 1; }
+# Keep the original subvolume until the replacement exists.
+[[ ! -e /etc.recovery && ! -e /etc.previous ]] || {
+    echo '发现上次恢复目录，请先检查，已停止恢复。' >&2; exit 1;
+}
+btrfs subvolume snapshot "$snapshot" /etc.recovery || {
+    echo '配置快照创建失败，原配置未移动。' >&2; exit 1;
+}
+mv /etc /etc.previous
+if ! mv /etc.recovery /etc; then
+    mv /etc.previous /etc || echo '原配置保存在 /etc.previous，请勿重启。' >&2
+    echo '配置切换失败，已停止恢复。' >&2
+    exit 1
+fi
+sync
+# A failed cleanup must not claim the reset failed after a successful switch.
+btrfs subvolume delete /etc.previous || echo '旧配置保留在 /etc.previous。' >&2
+echo '出厂配置已恢复，正在重启。'
+reboot

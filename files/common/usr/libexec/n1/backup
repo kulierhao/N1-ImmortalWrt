@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+# N1-specific configuration backup interface; not an eMMC image backup.
+set -eu
+archive=/.reserved/openwrt_config.tar.gz
+incoming=/tmp/n1-config.tar.gz
+die() { echo "$*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "请以 root 执行"
+case "$1" in
+    create)
+        /usr/sbin/openwrt-backup -b
+        [ -s "$archive" ] && [ ! -L "$archive" ] || die "配置归档未生成"
+        tar -tzf "$archive" >/dev/null || die "备份归档校验失败"
+        printf '%s\n' "$archive"
+        ;;
+    list)
+        exec /usr/sbin/openwrt-backup -p
+        ;;
+    check)
+        [ -s "$incoming" ] && [ ! -L "$incoming" ] || die "未找到有效的上传归档"
+        tar -tzf "$incoming" >/dev/null || die "配置归档损坏"
+        tar -tzf "$incoming" | while IFS= read -r entry; do
+            case "$entry" in
+                ''|/*|../*|*/../*|*/..) die "配置归档包含不安全的文件路径" ;;
+            esac
+        done
+        if tar -tvzf "$incoming" | grep -Eq '^[^-d]'; then
+            die "配置归档中存在不支持的链接或特殊文件"
+        fi
+        tar -tzf "$incoming"
+        ;;
+    restore)
+        "$0" check >/dev/null
+        mkdir -p -m 700 /tmp/upload
+        cp "$incoming" /tmp/upload/openwrt_config.tar.gz
+        N1_BACKUP_NO_REBOOT=1 /usr/sbin/openwrt-backup -r
+        (sleep 3; reboot) >/dev/null 2>&1 &
+        ;;
+    *)
+        die "用法：backup {create|list|check|restore}"
+        ;;
+esac

@@ -1,0 +1,199 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+name: N1-ImmortalWrt
+run-name: N1-ImmortalWrt · ${{ inputs.publish && inputs.release_tag || 'stable build' }}
+
+# Manual builds and releases.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 发布正式固件
+        type: boolean
+        default: false
+      release_tag:
+        description: 发布标签（如 immortalwrt-25.12.2-20261116）
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: n1-firmware
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 固件构建
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      N1_SYSTEM: immortalwrt
+      TZ: Asia/Shanghai
+      OPENSSL_CONF: /etc/ssl/openssl.cnf
+    steps:
+      - name: 检出项目源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 检查源码与构建配置
+        run: |
+          bash scripts/check-source.sh
+          python3 tests/test_upstream_resolver.py
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential btrfs-progs dosfstools parted \
+            util-linux uuid-runtime zstd qemu-utils qemu-user genisoimage squashfs-tools \
+            rsync curl jq python3 python3-yaml unzip tar gzip file binutils \
+            openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
+            xsltproc bzip2 xz-utils p7zip-full u-boot-tools
+
+      - name: 解析最新稳定版本并固定本次构建输入
+        id: upstream
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/resolve-upstreams.py
+          echo "N1_RESOLVED_ENV=$GITHUB_WORKSPACE/.work/resolved.env" >> "$GITHUB_ENV"
+          source .work/resolved.env
+          echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "ImmortalWrt $FIRMWARE_VERSION · Flippy $KERNEL_RELEASE · Carbon $CARBON_PACKAGE_VERSION"
+
+      - name: 校验发布标签
+        if: inputs.publish
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          source scripts/lib.sh
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
+          [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
+          stamp="${RELEASE_TAG##*-}"
+          [[ $(date -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2}" +%Y%m%d) == "$stamp" ]]
+
+      - name: 检出最新已解析提交的 Flippy 打包工具
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: unifreq/openwrt_packit
+          ref: ${{ steps.upstream.outputs.packit_commit }}
+          path: .work/flippy
+          persist-credentials: false
+
+      - name: 测试安装与系统适配脚本
+        run: |
+          python3 tests/test_install_modes.py .work/flippy/files/openwrt-install-amlogic
+          python3 tests/test_finalize.py .work/flippy
+          python3 tests/test_network_sync.py
+          python3 tests/test_maintenance.py .work/flippy
+          python3 tests/test_status.py
+          python3 tests/test_factory.py
+          python3 tests/test_upgrade.py
+          python3 tests/test_packages.py
+          python3 tests/test_native_flash.py
+          python3 tests/test_backup.py
+          python3 tests/test_upstream_resolver.py
+          python3 tests/test_carbon_update.py
+          node tests/test_upgrade_view.js
+
+      - name: 构建 ImmortalWrt 根文件系统
+        run: bash scripts/build-rootfs.sh
+
+      - name: 打包并校验 N1 固件镜像
+        run: bash scripts/package-n1.sh .work/flippy
+
+      - name: 上传固件与构建记录
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: n1-firmware-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/release/
+            dist/*.json
+            dist/*.txt
+            dist/*.manifest
+            dist/*.config
+            dist/*.env
+            dist/*.log
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+
+  release:
+    name: 固件发布
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: 下载构建产物
+        run: |
+          set -euo pipefail
+          artifact=$(gh api --paginate "repos/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}/artifacts" |
+            jq -rs --arg prefix "n1-firmware-${GITHUB_RUN_ID}-" '[.[].artifacts[] | select((.name | startswith($prefix)) and (.expired == false))] | sort_by(.created_at) | last | .name // empty')
+          test -n "$artifact"
+          gh run download "$GITHUB_RUN_ID" --name "$artifact" --dir firmware
+          grep -Fx "Project commit: ${GITHUB_SHA}" firmware/image-audit.txt
+
+      - name: 校验固件完整性
+        run: |
+          set -euo pipefail
+          cd firmware/release
+          test -s SHA256SUMS
+          sha256sum -c SHA256SUMS
+          shopt -s nullglob
+          images=(*.img.gz)
+          [[ ${#images[@]} -eq 1 ]]
+          test -s "${images[0]}"
+
+      - name: 发布正式固件
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
+          if gh api "repos/${GH_REPO}/releases/tags/${RELEASE_TAG}" > release.json 2> release-error.txt; then
+            jq -e --arg sha "$GITHUB_SHA" '.draft == true and .target_commitish == $sha' release.json >/dev/null || {
+              echo '发布版本已存在，或草稿来源与本次构建不一致。' >&2
+              exit 1
+            }
+            resume=true
+          else
+            grep -q 'HTTP 404' release-error.txt
+            if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" > tag.json 2> tag-error.txt; then
+              echo '发布标签已存在，已停止发布。' >&2
+              exit 1
+            fi
+            grep -q 'HTTP 404' tag-error.txt
+            resume=false
+          fi
+          source firmware/build.env
+          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
+          {
+            printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
+            app_version=$(awk -F= '$1=="luci-app-homeproxy" { print $2 }' firmware/resolved-package-versions.txt)
+            core_version=$(awk -F= '$1=="sing-box" { print $2 }' firmware/resolved-package-versions.txt)
+            [[ -n "$app_version" && -n "$core_version" ]]
+            printf 'Carbon %s · HomeProxy %s · sing-box %s\n\n' "$CARBON_PACKAGE_VERSION" "$app_version" "$core_version"
+            printf '默认地址：`192.168.2.2` · 用户：`root` · 密码：空\n\n'
+            printf '[安装说明](https://github.com/%s#-安装到-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
+          } > release-notes.md
+          if [ "$resume" = false ]; then
+            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+              --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
+          else
+            gh release edit "$RELEASE_TAG" --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
+          fi
+          gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/SHA256SUMS --clobber
+          gh release download "$RELEASE_TAG" --dir verify --pattern '*.img.gz' --pattern SHA256SUMS
+          cmp firmware/release/SHA256SUMS verify/SHA256SUMS
+          (cd verify; sha256sum -c SHA256SUMS)
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest

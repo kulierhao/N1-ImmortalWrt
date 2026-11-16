@@ -1,0 +1,15 @@
+N1-ImmortalWrt
+Copyright (C) 2026 SpadesV
+https://github.com/spadesv/N1-ImmortalWrt
+
+Project scripts and N1 adaptations are licensed under GPL-2.0-only unless
+another license is stated in the file. Keep the applicable copyright and
+license notices when redistributing the code.
+
+Firmware components retain their upstream authors and licenses:
+OpenWrt, ImmortalWrt, unifreq/openwrt_packit, ophub, HomeProxy, sing-box,
+and luci-theme-carbon.
+
+The Btrfs firstboot script is derived from ophub's implementation.
+LuCI's translation hash and catalog implementation in customize-status.py
+is adapted from LuCI, Copyright 2009-2010 Jo-Philipp Wich, Apache-2.0.

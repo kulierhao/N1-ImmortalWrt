@@ -1,0 +1,59 @@
+# Keep the official base and resolve real dependencies in ImageBuilder.
+luci
+luci-theme-bootstrap
+# Carbon is the only third-party theme; keep Bootstrap as a reliable fallback.
+luci-theme-carbon
+-luci-theme-argon
+luci-i18n-base-zh-cn
+luci-i18n-firewall-zh-cn
+luci-i18n-package-manager-zh-cn
+dnsmasq-full
+firewall4
+kmod-nft-offload
+nftables-json
+zlib
+ip-full
+kmod-tun
+ca-bundle
+curl
+wget-ssl
+unzip
+bash
+jsonfilter
+coreutils-stat
+coreutils-od
+attr
+block-mount
+btrfs-progs
+e2fsprogs
+chattr
+dosfstools
+pv
+uuidgen
+losetup
+tar
+blkid
+fdisk
+parted
+lsblk
+htop
+luci-app-ttyd
+luci-i18n-ttyd-zh-cn
+tcpdump
+ethtool
+iperf3
+mtr-nojson
+zoneinfo-asia
+# Retained for the existing hardware/IRQ helper scripts, not SSH decoration.
+perlbase-essential
+perlbase-utf8
+perlbase-time
+perlbase-xsloader
+perlbase-file
+# N1 uses Flippy image replacement, not official generic sysupgrade/ASU.
+-luci-app-attendedsysupgrade
+-attendedsysupgrade-common
+# No dial-up interface is used by this dedicated bypass router.
+-luci-proto-ppp
+-ppp-mod-pppoe
+-ppp

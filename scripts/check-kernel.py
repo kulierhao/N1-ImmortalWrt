@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+"""Verify the pinned kernel's bytes, built-ins and actual matching .ko payload."""
+import hashlib
+import io
+import json
+import os
+import sys
+import struct
+import tarfile
+from pathlib import Path
+
+archive, output = map(Path, sys.argv[1:3])
+pins = dict(line.split('=', 1) for line in
+            (Path(__file__).resolve().parents[1] / 'config/common.env').read_text().splitlines()
+            if line and not line.startswith('#'))
+if os.environ.get('N1_RESOLVED_ENV'):
+    pins.update(dict(line.split('=', 1) for line in
+                     Path(os.environ['N1_RESOLVED_ENV']).read_text().splitlines()
+                     if line and not line.startswith('#')))
+version, release = pins['KERNEL_VERSION'], pins['KERNEL_RELEASE']
+assert hashlib.sha256(archive.read_bytes()).hexdigest() == pins['KERNEL_SHA256'], 'Kernel archive hash mismatch'
+with tarfile.open(archive) as outer:
+    data = {Path(m.name).name: outer.extractfile(m).read()
+            for m in outer if m.isfile()}
+for line in data['sha256sums'].decode().splitlines():
+    if not line.strip():
+        continue
+    digest, name = line.split(maxsplit=1)
+    name = Path(name.lstrip('*')).name
+    assert name in data and hashlib.sha256(data[name]).hexdigest() == digest, f'Inner checksum mismatch: {name}'
+with tarfile.open(fileobj=io.BytesIO(data[f'boot-{release}.tar.gz'])) as boot:
+    config = boot.extractfile(f'config-{release}').read().decode()
+config = dict(line.split('=', 1) for line in config.splitlines() if line.startswith('CONFIG_') and '=' in line)
+needed = {'CONFIG_BLK_DEV_LOOP': 'loop', 'CONFIG_NF_TABLES': 'nf_tables', 'CONFIG_NFT_TPROXY': 'nft_tproxy',
+          'CONFIG_NFT_SOCKET': 'nft_socket', 'CONFIG_NF_TPROXY_IPV4': 'nf_tproxy_ipv4',
+          'CONFIG_NF_SOCKET_IPV4': 'nf_socket_ipv4', 'CONFIG_NFT_REDIR': 'nft_redir',
+          'CONFIG_NFT_MASQ': 'nft_masq', 'CONFIG_TUN': 'tun', 'CONFIG_DUMMY': 'dummy',
+          'CONFIG_NF_FLOW_TABLE': 'nf_flow_table',
+          'CONFIG_NF_FLOW_TABLE_INET': 'nf_flow_table_inet',
+          'CONFIG_NFT_FLOW_OFFLOAD': 'nft_flow_offload'}
+with tarfile.open(fileobj=io.BytesIO(data[f'modules-{release}.tar.gz'])) as mods:
+    members = {Path(m.name).stem: m for m in mods if m.isfile() and m.name.endswith('.ko')}
+    for symbol, module in needed.items():
+        assert config.get(symbol) in ('y', 'm'), f'Missing kernel facility: {symbol}'
+        if config[symbol] == 'm':
+            assert module in members, f'Missing actual .ko: {module}'
+            payload = mods.extractfile(members[module]).read()
+            assert f'vermagic={release} '.encode() in payload, f'Wrong vermagic: {module}'
+    # Btrfs is needed for ROOTFS, the automatic USB expansion and eMMC install.
+    btrfs_mode = config.get('CONFIG_BTRFS_FS')
+    assert btrfs_mode in ('y', 'm'), 'Pinned Flippy kernel lacks Btrfs support'
+    if btrfs_mode == 'm':
+        assert 'btrfs' in members, 'Pinned Flippy kernel lacks btrfs.ko'
+        payload = mods.extractfile(members['btrfs']).read()
+        assert f'vermagic={release} '.encode() in payload, 'Wrong Btrfs module vermagic'
+for symbol in ['CONFIG_IP_MULTIPLE_TABLES', 'CONFIG_INET_DIAG', 'CONFIG_DEVTMPFS']:
+    assert config.get(symbol) == 'y', f'Missing built-in: {symbol}'
+assert config.get('CONFIG_CPU_FREQ_GOV_SCHEDUTIL') == 'y', 'schedutil unavailable'
+
+# Inspect the actual shipped DTB, not merely a moving source branch.
+with tarfile.open(fileobj=io.BytesIO(data[f'dtb-amlogic-{release}.tar.gz'])) as dtbs:
+    entry = next(m for m in dtbs if Path(m.name).name == 'meson-gxl-s905d-phicomm-n1.dtb')
+    blob = dtbs.extractfile(entry).read()
+magic, total, off_struct, off_strings = struct.unpack_from('>4I', blob)
+assert magic == 0xd00dfeed and total <= len(blob)
+stack, props, offset = [], {}, off_struct
+while True:
+    token, = struct.unpack_from('>I', blob, offset)
+    offset += 4
+    if token == 1:
+        end = blob.index(b'\0', offset)
+        stack.append(blob[offset:end].decode())
+        offset = (end + 4) & ~3
+    elif token == 2:
+        stack.pop()
+    elif token == 3:
+        size, nameoff = struct.unpack_from('>2I', blob, offset)
+        offset += 8
+        name_end = blob.index(b'\0', off_strings + nameoff)
+        name = blob[off_strings + nameoff:name_end].decode()
+        props.setdefault('/'.join(stack), {})[name] = blob[offset:offset + size]
+        offset = (offset + size + 3) & ~3
+    elif token == 4:
+        continue
+    elif token == 9:
+        break
+    else:
+        raise AssertionError(f'Invalid FDT token: {token}')
+assert props['']['model'].rstrip(b'\0') == b'Phicomm N1'
+led = next(v for v in props.values() if v.get('label') == b'n1:white:status\0')
+assert led.get('default-state') == b'on\0', 'N1 logo is not on by default'
+result = {'kernel': release, 'sha256': pins['KERNEL_SHA256'],
+          'facilities': {k: config[k] for k in [*needed, 'CONFIG_BTRFS_FS']},
+          'n1_dtb': 'verified model and default-on logo', 'runtime_tested': False}
+output.parent.mkdir(parents=True, exist_ok=True)
+output.write_text(json.dumps(result, indent=2) + '\n')
+print(json.dumps(result))
