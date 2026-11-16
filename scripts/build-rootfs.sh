@@ -137,6 +137,7 @@ fi
 grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 
 python3 "$project/scripts/customize-status.py" "$tree"
+python3 "$project/tests/test_network_sync.py" "$tree/lib/functions/network.sh"
 python3 "$project/tests/test_native_flash.py" \
     "$tree/www/luci-static/resources/view/system/flash.js" \
     "$tree/usr/share/rpcd/acl.d/luci-mod-system.json"

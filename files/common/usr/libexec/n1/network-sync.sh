@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 # Keep the managed return-path rule aligned with LAN's active IPv4 addresses.
-set -eu
+# OpenWrt's network library uses unset cache/output variables normally.
+set -e
 mkdir -p /var/lock
 exec 9>/var/lock/n1-network.lock
 flock -x 9

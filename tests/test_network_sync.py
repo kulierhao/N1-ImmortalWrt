@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -17,8 +18,24 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(content)
         path.chmod(0o755)
         return path
-    library = tool('network-lib', '''network_get_subnets() { subnets="$TEST_SUBNETS"; }
+    library = tool('network-lib', '''network_get_subnets() {
+    [ -n "$__NETWORK_CACHE" ] || __NETWORK_CACHE=loaded
+    if [ -z "$TEST_SUBNETS" ]; then unset "$1"; return 1; fi
+    export "$1=$TEST_SUBNETS"
+}
 network_get_device() { device=br-lan; }
+''')
+    if len(sys.argv) == 2:
+        library.write_text(Path(sys.argv[1]).read_text())
+        tool('ubus', '#!/bin/sh\nprintf "{}\\n"\n')
+        tool('jsonfilter', '''#!/usr/bin/env python3
+import os,shlex,sys
+expression=sys.argv[sys.argv.index('-e')+1]
+name,path=expression.split('=',1)
+if path.endswith('.l3_device'): value='br-lan'
+elif "['ipv4-address']" in path: value=os.environ['TEST_SUBNETS']
+else: sys.exit(2)
+if value: print(name+'='+shlex.quote(value))
 ''')
     tool('uci', '''#!/usr/bin/env python3
 import json, os, sys
