@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: 版本标签（如 v1.0.0）
+        description: 发布标签（如 immortalwrt-25.12.2-20261116）
         type: string
         default: ''
 
@@ -41,8 +41,10 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
+          source scripts/lib.sh
           [[ "$GITHUB_REF" == refs/heads/main ]]
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
+          [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
 
       - name: 检查配置与源码
         id: config
@@ -126,15 +128,22 @@ jobs:
       - name: 发布固件
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
           # Refuse an existing tag, including an interrupted earlier release.
           if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" > tag.json 2> tag-error.txt; then
             echo 'Version tag already exists.' >&2
             exit 1
           fi
           grep -q 'HTTP 404' tag-error.txt
-          printf '%s\n' '斐讯 N1 · ImmortalWrt' '' '下载 .img.gz 固件，使用 SHA256SUMS 校验。' '' '安装会清除 eMMC 数据，请提前备份。' > release-notes.md
+          source firmware/build.env
+          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
+          {
+            printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
+            printf 'Argon %s · HomeProxy %s · sing-box %s\n\n' "$ARGON_VERSION" "$PROXY_APP_VERSION" "$PROXY_CORE_VERSION"
+            printf '默认地址：`192.168.2.2` · 用户：`root` · 密码：空\n\n'
+            printf '[安装说明](https://github.com/%s#-安装到-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
+          } > release-notes.md
           gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
-            --title "N1 · ${RELEASE_TAG}" --notes-file release-notes.md
+            --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
           gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/SHA256SUMS
           gh release edit "$RELEASE_TAG" --draft=false --latest
