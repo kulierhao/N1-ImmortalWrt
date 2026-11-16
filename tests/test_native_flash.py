@@ -1,55 +1,90 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
-"""Guard the stock backup/flash page without changing its backup functions."""
+"""Guard the native LuCI appearance and isolate the N1 maintenance backend."""
 import importlib.util
 from pathlib import Path
 
 project = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
-    "disable_generic_sysupgrade", project / "scripts/disable-generic-sysupgrade.py"
+    "n1_flash", project / "scripts/integrate-native-flash.py"
 )
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
-source = """
-handleBackup() {}
-handleRestore() {}
-handleBackupSave() {}
-render() {
-\t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions', _('Backup'), '');
-\t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions', _('Restore'), '');
+source = """'use strict';
+'require view';
+'require dom';
+'require form';
+'require rpc';
+'require fs';
+'require ui';
 
-\t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions', _('Flash new firmware image'),
-\t\t\thas_sysupgrade ? _('Upload a sysupgrade-compatible image') : _('Unsupported'));
-\t\tss = o.subsection;
-\t\tif (has_sysupgrade) {
-\t\t\to = ss.option(form.Button, 'sysupgrade', _('Image'));
-\t\t\to.onclick = L.bind(this.handleSysupgrade, this, storage_size, has_rootfs_data);
-\t\t}
+const callSystemValidateFirmwareImage = rpc.declare({});
+function findStorageSize() {}
 
-\t\ts = m.section(form.NamedSection, 'config', 'config', _('Configuration'), '');
-}
+const mapdata = { actions: {}, config: {} };
+return view.extend({
+\tload() { return Promise.resolve([]); },
+\thandleBackup(ev) {},
+\thandleFirstboot(ev) {},
+\thandleRestore(ev) {},
+\thandleBlock(hostname, ev) {},
+\thandleSysupgrade(ev) {},
+\thandleSysupgradeConfirm(ev) {},
+\thandleBackupList(ev) {},
+\thandleBackupSave(ev) {},
+\trender([p_fstat, hostname, procmtd, procpart, procmounts]) {},
+\thandleSaveApply: null
+});
 """
-updated = module.disable_generic_flash(source)
-assert "_('Backup')" in updated and "_('Restore')" in updated
-assert "handleBackupSave()" in updated
-assert "form.NamedSection, 'config'" in updated
-assert "Flash new firmware image" not in updated
-assert "form.Button, 'sysupgrade'" not in updated
-assert "handleSysupgrade, this" not in updated
-assert updated == module.disable_generic_flash(source)
-
-for damaged in (
-    source.replace("_('Flash new firmware image')", "_('Different image label')"),
-    source.replace("s = m.section(form.NamedSection, 'config'", "s = m.section(form.NamedSection, 'other'"),
-    source + source[source.index(module.FLASH_START):source.index(module.CONFIG_START)],
+patched = module.integrate_view(source)
+for item in ("'require n1.upgrade as n1Upgrade';",
+             "L.bind(n1Upgrade.handleUpload, n1Upgrade)",
+             "new form.JSONMap", "form.SectionValue",
+             "/usr/libexec/n1/backup", "/etc/amlogic_backup_list.conf",
+             "handleRestoreConfirm", "Flash new firmware image"):
+    assert item in patched, item
+assert "/sbin/sysupgrade" not in patched
+assert "handleSysupgradeConfirm" not in patched
+assert "handleFirstboot" not in patched
+assert "handleBlock" not in patched
+for invalid in (
+    source.replace("\thandleBlock(", "\thandleOther("),
+    source.replace("\thandleBackupList(ev)", "\thandleBackupListX(ev)"),
+    source + source[source.index("\thandleRestore(ev) {"):source.index("\thandleBlock(")],
 ):
     try:
-        module.disable_generic_flash(damaged)
+        module.integrate_view(invalid)
     except ValueError:
         pass
     else:
-        raise AssertionError("Unknown or duplicated LuCI flash layout was accepted")
+        raise AssertionError("Unsupported native LuCI layout was accepted")
 
-print("Native LuCI backup/restore preserved; generic firmware flashing removed safely.")
+stock = {"luci-mod-system-flash": {
+    "read": {
+        "cgi-io": ["backup", "download"],
+        "file": {"/sbin/sysupgrade --list-backup": ["exec"],
+                 "/lib/upgrade/platform.sh": ["list"]}
+    },
+    "write": {
+        "ubus": {"file": ["exec", "write"], "system": ["validate_firmware_image"]},
+        "file": {
+            "/sbin/sysupgrade --test /tmp/firmware.bin": ["exec"],
+            "/sbin/sysupgrade --restore-backup /tmp/backup.tar.gz": ["exec"],
+            "/tmp/firmware.bin": ["write"],
+            "/tmp/backup.tar.gz": ["write"],
+            "/etc/sysupgrade.conf": ["write"]
+        }
+    }
+}}
+acl = module.integrate_acl(stock)["luci-mod-system-flash"]
+assert acl["read"]["cgi-io"] == ["download"]
+assert "/sbin/sysupgrade --list-backup" not in acl["read"]["file"]
+assert acl["write"]["file"]["/usr/libexec/n1/upgrade"] == ["exec"]
+assert acl["write"]["file"]["/usr/libexec/n1/backup"] == ["exec"]
+assert acl["write"]["file"]["/tmp/n1-config.tar.gz"] == ["write"]
+assert acl["write"]["file"]["/etc/amlogic_backup_list.conf"] == ["write"]
+assert not any(x.startswith("/sbin/sysupgrade") for x in acl["write"]["file"])
+assert "system" not in acl["write"]["ubus"]
+print("Stock LuCI form preserved, single N1 backend routing and ACL isolation passed.")
