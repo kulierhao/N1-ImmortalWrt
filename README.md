@@ -6,39 +6,39 @@
   <p><em>基于 ImmortalWrt 稳定版，专为斐讯 N1 深度定制的单网口旁路由固件</em></p>
 
   <a href="https://github.com/immortalwrt/immortalwrt"><img src="https://img.shields.io/badge/ImmortalWrt-25.12.2-blue.svg?style=flat-square" alt="ImmortalWrt"></a>
-  <img src="https://img.shields.io/badge/Kernel-6.12.117_flippy-orange.svg?style=flat-square" alt="Kernel">
+  <a href="https://github.com/unifreq/openwrt_packit"><img src="https://img.shields.io/badge/Kernel-6.12.117_flippy-orange.svg?style=flat-square" alt="Kernel"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-green.svg?style=flat-square" alt="License"></a>
 
   <br><br>
   
-  [**📥 立即下载最新固件**](https://github.com/spadesv/N1-ImmortalWrt/releases) &nbsp;&nbsp;|&nbsp;&nbsp; [📖 查阅安装指南](#-刷入-emmc)
+  [**📥 下载最新固件**](https://github.com/spadesv/N1-ImmortalWrt/releases) &nbsp;&nbsp;|&nbsp;&nbsp; [📖 查阅安装指南](#-刷入-emmc)
 
 </div>
 
 ---
 
-## 📊 核心概览
+## 📌 核心概览
 
-| 📦 固件参数 | 详情 | 🔑 管理信息 | 详情 |
+| 📦 固件信息 | 详情 | 🔑 登录信息 | 详情 |
 | :--- | :--- | :--- | :--- |
-| **系统版本** | ImmortalWrt 25.12.2 | **管理后台** | [http://192.168.2.2](http://192.168.2.2) |
-| **核心内核** | 6.12.117-flippy-95+o | **默认账户** | `root` |
-| **默认主题** | Carbon 1.1.6-r1 | **默认密码** | *(空)* 首登后设置 |
+| **系统** | ImmortalWrt 25.12.2 | **管理页面** | [http://192.168.2.2](http://192.168.2.2) |
+| **内核** | 6.12.117-flippy-95+o | **用户名** | `root` |
+| **主题** | Carbon 1.1.6-r1 | **密码** | *(空)* 首登后设置 |
 
 <br>
 
 ## 🧩 内置组件
 
-| 功能模块 | 包含组件 |
+| 用途 | 包含组件 |
 | :--- | :--- |
-| **🛡️ 代理网络** | `HomeProxy 26.298.29275` (核心组件: `sing-box 1.12.25-r1`) |
+| **🧰 网络工具** | `HomeProxy 26.298.29275` (核心: `sing-box 1.12.25-r1`) |
 | **⚙️ 系统管理** | 防火墙 · 软件包管理 · ttyd 网页终端 |
-| **🩺 诊断工具** | `iperf3` · `mtr` · `CoreMark` · `htop` · `tcpdump` · `ethtool` |
-| **🛠️ 安装维护** | eMMC 安装 · 固件升级 · 备份与恢复工具 · 关机入口 |
+| **🔎 诊断工具** | `iperf3` · `mtr` · `CoreMark` · `htop` · `tcpdump` · `ethtool` |
+| **💾 安装维护** | eMMC 安装 · 固件升级 · 备份与恢复 |
 
 <br>
 
-## 🌐 网络配置
+## 🔌 网络配置
 
 > 💡 **旁路由设定**：本固件专为单网口旁路由环境预设，默认网络配置如下：
 
@@ -48,7 +48,7 @@
 
 <br>
 
-## ⚡ 刷入 eMMC
+## 💾 刷入 eMMC
 
 > ⚠️ **警告**：安装将重新分区并**彻底清除 eMMC 中的原有系统、配置和数据**，请提前备份。安装仅使用固件出厂内容，默认保留现有底层引导。
 
