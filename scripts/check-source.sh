@@ -17,7 +17,9 @@ for path in Path('files').rglob('*.json'):
 # PyYAML's YAML 1.1 loader treats `on` as a boolean; BaseLoader preserves it.
 w = yaml.load(Path('.github/workflows/build.yml').read_text(), Loader=yaml.BaseLoader)
 assert set(w['on']) == {'workflow_dispatch'}, 'Only manual builds are allowed'
-assert 'publish' not in w['jobs'], 'Candidate builds must not auto-publish releases'
+assert w['on']['workflow_dispatch']['inputs']['publish']['default'] == 'false'
+assert w['jobs']['release']['needs'] == 'build'
+assert w['jobs']['release']['if'] == "inputs.publish && github.ref == 'refs/heads/main'"
 packages = Path('config/common.packages').read_text() + Path('config/immortalwrt/packages.txt').read_text()
 assert 'luci-app-amlogic' not in packages
 assert 'autocore' in packages

@@ -1,9 +1,18 @@
 name: Build N1 ImmortalWrt Native
 run-name: N1 Native · ImmortalWrt 25.12.2 · Flippy 6.12.117
 
-# Only the owner manually pressing Run workflow starts a build.
+# Manual builds and releases.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 发布正式固件
+        type: boolean
+        default: false
+      release_tag:
+        description: 版本标签（如 v1.0.0）
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,6 +35,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: 检查发布版本
+        if: inputs.publish
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 
       - name: 检查配置与源码
         id: config
@@ -78,3 +95,45 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
           compression-level: 0
+
+  release:
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: 下载固件
+        run: gh run download "$GITHUB_RUN_ID" --name "n1-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --dir firmware
+
+      - name: 校验固件
+        run: |
+          set -euo pipefail
+          cd firmware/release
+          test -s SHA256SUMS
+          sha256sum -c SHA256SUMS
+          shopt -s nullglob
+          images=(*.img.gz)
+          [[ ${#images[@]} -eq 1 ]]
+          test -s "${images[0]}"
+
+      - name: 发布固件
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # Refuse an existing tag, including an interrupted earlier release.
+          if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" > tag.json 2> tag-error.txt; then
+            echo 'Version tag already exists.' >&2
+            exit 1
+          fi
+          grep -q 'HTTP 404' tag-error.txt
+          printf '%s\n' '斐讯 N1 · ImmortalWrt' '' '下载 .img.gz 固件，使用 SHA256SUMS 校验。' '' '安装会清除 eMMC 数据，请提前备份。' > release-notes.md
+          gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+            --title "N1 · ${RELEASE_TAG}" --notes-file release-notes.md
+          gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/SHA256SUMS
+          gh release edit "$RELEASE_TAG" --draft=false --latest

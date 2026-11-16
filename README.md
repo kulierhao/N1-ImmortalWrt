@@ -6,7 +6,7 @@
 
 基于 ImmortalWrt 稳定版，采用 Flippy 内核与镜像打包方案，为斐讯 N1 定制的单网口旁路由固件。
 
-[📥 下载固件](https://github.com/spadesv/n1-immortalwrt-native/actions)
+[📥 下载固件](https://github.com/spadesv/n1-immortalwrt-native/releases)
 
 ## 📦 固件信息
 
@@ -65,12 +65,6 @@ n1-install
 `--vendor-bootloader` 会额外写入随附厂商引导，通常无需使用。保留可用启动 U 盘与独立备份。安装会清除全部 eMMC 分区数据，包括共享分区。
 
 不使用 LuCI 通用 sysupgrade 升级此镜像。
-
-## 🔧 手动构建
-
-打开 **Actions → Build N1 ImmortalWrt Native → Run workflow → main**。
-
-代码推送不会自动构建或发布。失败构建的产物可能只有日志。版本与软件包配置位于 `config/`，技术说明见 [docs/NOTES.md](docs/NOTES.md)。
 
 ## 🙏 致谢
 
