@@ -5,7 +5,7 @@
 - 系统：构建时自动选择 ImmortalWrt **25.12.x 最新稳定维护版**的官方 armsr/armv8 ImageBuilder，并核验官方 SHA256；不自动跳大版本或选 SNAPSHOT。
 - 打包：构建时解析 Flippy `openwrt_packit/master` 最新 Git 提交并固定本次 checkout；沿用项目针对 N1 的精简和保护补丁，若上游结构变更不匹配则停止构建。
 - 内核：构建时选择 Flippy 发行资源中最新的 **6.12.x** 完整归档，校验发布 SHA256、内核模块与 N1 DTB；不自动切换 6.18。
-- 软件：HomeProxy 和 sing-box 使用本次选定 ImmortalWrt 正式版对应的软件源及依赖解析结果，保存准确安装版本；Argon 取上游稳定 APK 配对版本并逐个核验 SHA256。
+- 软件：HomeProxy 和 sing-box 使用本次选定 ImmortalWrt 正式版对应的软件源及依赖解析结果，保存准确安装版本；Carbon 取稳定 APK，校验 SHA256 并使用独立固定的公钥验证签名；Bootstrap 作为备用主题。
 - Btrfs firstboot：沿用 ophub 的恢复脚本，保留文件内来源与许可。
 
 版本、校验值和软件包清单位于 `config/`。构建信息保存在 `/etc/n1-build/`。
@@ -16,7 +16,7 @@
 
 出厂固件构建检查会拒绝 Docker、AdGuardHome、晶晨宝盒应用、PPP 拨号及旧卸载加速面板等无关组件或残留目录；首次启动脚本禁止创建 Docker 应用目录。只针对已确认的无用组件进行清理，保留 Flippy 内核和 N1 正常运行所需的模块与依赖。
 
-保留官方包签名验证。通用内核模块由配套 Flippy 模块替换，设备端通用 kmods 源禁用。Argon 主题与中文包采用相同的精确版本约束，软件管理页按真实 APK 约束显示固定状态，不修改软件包版本号。
+保留官方包签名验证。通用内核模块由配套 Flippy 模块替换，设备端通用 kmods 源禁用。Carbon 版本在每次构建时固定；删除 Argon 包与其专用的软件管理页补丁。
 
 LuCI 温度和频率使用原生 rpcd、autocore 和 sysfs。SSH 不加入额外状态横幅。LuCI 概览新增“维护者 / Maintainer”一行，使用原生表格和翻译目录。
 

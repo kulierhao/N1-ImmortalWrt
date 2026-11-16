@@ -1,9 +1,9 @@
 # Keep the official base and resolve real dependencies in ImageBuilder.
 luci
 luci-theme-bootstrap
-# Argon 3.x contains its own settings page; do not install old luci-app-argon-config.
-luci-theme-argon
-luci-i18n-argon-config-zh-cn
+# Carbon is the only third-party theme; keep Bootstrap as a reliable fallback.
+luci-theme-carbon
+-luci-theme-argon
 luci-i18n-base-zh-cn
 luci-i18n-firewall-zh-cn
 luci-i18n-package-manager-zh-cn

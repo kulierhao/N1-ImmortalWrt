@@ -32,14 +32,16 @@ mkdir -p "$ib/tmp" "$ib/files" "$ib/packages"
 export OPENSSL_CONF="$work/openssl-host.cnf"
 printf '%s\n' '# Minimal config for bundled ImageBuilder host crypto tools.' > "$OPENSSL_CONF"
 
-# Argon 3.x includes its settings page. Use the author's pinned APK release.
-argon="https://github.com/jerrykuku/luci-theme-argon/releases/download/v$ARGON_VERSION"
-fetch "$argon/$ARGON_THEME" "$ib/packages/$ARGON_THEME"
-verify "$ARGON_THEME_SHA256" "$ib/packages/$ARGON_THEME"
-fetch "$argon/$ARGON_ZH" "$ib/packages/$ARGON_ZH"
-verify "$ARGON_ZH_SHA256" "$ib/packages/$ARGON_ZH"
-
-make -C "$ib" _check_keys package_index
+# Carbon: check its signed release APK against the independently pinned key.
+carbon="https://github.com/mrjoechen/luci-theme-carbon/releases/download/v$CARBON_VERSION"
+mkdir -p "$work/carbon-keys"
+fetch "$carbon/$CARBON_KEY" "$work/carbon-keys/$CARBON_KEY"
+verify "$CARBON_KEY_SHA256" "$work/carbon-keys/$CARBON_KEY"
+fetch "$carbon/$CARBON_APK" "$ib/packages/$CARBON_APK"
+verify "$CARBON_APK_SHA256" "$ib/packages/$CARBON_APK"
+make -C "$ib" _check_keys
+"$ib/staging_dir/host/bin/apk" --keys-dir "$work/carbon-keys" verify "$ib/packages/$CARBON_APK"
+make -C "$ib" package_index
 python3 "$project/tests/test_packages_real.py" "$ib/staging_dir/host/bin/apk"
 [[ -s "$ib/keys/local-private-key.pem" && -s "$ib/keys/local-public-key.pem" && -s "$ib/packages/packages.adb" ]] || {
     echo 'Local signed APK index was not generated; refusing to continue' >&2
@@ -48,6 +50,8 @@ python3 "$project/tests/test_packages_real.py" "$ib/staging_dir/host/bin/apk"
 
 cp -a "$project/files/common/." "$ib/files/"
 cp -a "$project/files/$N1_SYSTEM/." "$ib/files/"
+mkdir -p "$ib/files/etc/apk/keys"
+cp -a "$work/carbon-keys/$CARBON_KEY" "$ib/files/etc/apk/keys/$CARBON_KEY"
 mkdir -p "$ib/files/usr/share/n1"
 cp "$project/NOTICE" "$ib/files/usr/share/n1/NOTICE"
 mkdir -p "$ib/files/etc/n1-build"
@@ -62,11 +66,11 @@ sed -i -E \
     -e 's/^CONFIG_TARGET_ROOTFS_(CPIOGZ|EXT4FS|SQUASHFS)=y/# CONFIG_TARGET_ROOTFS_\1 is not set/' \
     -e 's/^CONFIG_TARGET_IMAGES_GZIP=y/# CONFIG_TARGET_IMAGES_GZIP is not set/' "$ib/.config"
 grep -q '^CONFIG_TARGET_ROOTFS_TARGZ=y$' "$ib/.config"
-# Lock only paired external Argon APKs. All remaining packages, especially
-# HomeProxy and sing-box, come from the selected ImmortalWrt release's feeds.
+# Carbon is the only externally version-locked theme. HomeProxy and sing-box
+# are resolved from the selected ImmortalWrt release's signed repositories.
 packages=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$project/config/common.packages" "$project/config/$N1_SYSTEM/packages.txt" |
-    awk -v v="$ARGON_PACKAGE_VERSION" '
-        $0=="luci-theme-argon" || $0=="luci-i18n-argon-config-zh-cn" {print $0 "=" v; next}
+    awk -v v="$CARBON_PACKAGE_VERSION" '
+        $0=="luci-theme-carbon" {print $0 "=" v; next}
         {print}' | tr '\n' ' ')
 make -C "$ib" image PROFILE=generic PACKAGES="$packages" FILES="$ib/files" 2>&1 | tee "$output/imagebuilder.log"
 
@@ -81,22 +85,20 @@ manifest="${manifests[0]}"
 manifest_version() {
     awk -v pkg="$1" '$1 == pkg && $2 == "-" { print $3 }' "$manifest"
 }
-[[ "$(manifest_version luci-theme-argon)" == "$ARGON_PACKAGE_VERSION" ]] || {
-    echo "Unexpected Argon theme version in manifest: $(manifest_version luci-theme-argon)" >&2
+[[ "$(manifest_version luci-theme-carbon)" == "$CARBON_PACKAGE_VERSION" ]] || {
+    echo "Unexpected Carbon version: $(manifest_version luci-theme-carbon)" >&2
     exit 1
 }
-[[ "$(manifest_version luci-i18n-argon-config-zh-cn)" == "$ARGON_PACKAGE_VERSION" ]] || {
-    echo "Unexpected Argon Chinese translation version in manifest: $(manifest_version luci-i18n-argon-config-zh-cn)" >&2
-    exit 1
-}
-[[ -z "$(manifest_version luci-app-argon-config)" ]] || {
-    echo 'Legacy Argon config package present; refusing conflicting build' >&2
-    exit 1
-}
+for obsolete in luci-theme-argon luci-i18n-argon-config-zh-cn luci-app-argon-config; do
+    [[ -z "$(manifest_version "$obsolete")" ]] || {
+        echo "Retired Argon package present: $obsolete" >&2
+        exit 1
+    }
+done
 # No hardcoded proxy versions: use the official ImmortalWrt package resolver,
 # then record the exact installed versions for audit and future comparisons.
 : >"$output/resolved-package-versions.txt"
-for pkg in "$PROXY_APP_PACKAGE" "$PROXY_CORE_PACKAGE" luci-theme-argon luci-i18n-argon-config-zh-cn; do
+for pkg in "$PROXY_APP_PACKAGE" "$PROXY_CORE_PACKAGE" luci-theme-carbon; do
     installed=$(manifest_version "$pkg")
     [[ -n "$installed" ]] || {
         echo "Missing required package in ImageBuilder manifest: $pkg" >&2
@@ -136,10 +138,8 @@ fi
 grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 
 python3 "$project/scripts/customize-status.py" "$tree"
-python3 "$project/scripts/pin-packages.py" "$tree" "$ARGON_PACKAGE_VERSION"
 python3 "$project/scripts/integrate-native-flash.py" "$tree"
 node --check "$tree/www/luci-static/resources/view/system/flash.js"
-node "$project/tests/test_package_pins.js" "$tree/www/luci-static/resources/view/package-manager.js"
 (cd "$tree"; find etc/apk/keys -type f -exec sha256sum {} \;) >"$tree/etc/n1-build/apk-keys.sha256"
 
 # Retain official source identifiers for provenance.

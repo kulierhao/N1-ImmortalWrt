@@ -62,7 +62,7 @@ jobs:
           echo "N1_RESOLVED_ENV=$GITHUB_WORKSPACE/.work/resolved.env" >> "$GITHUB_ENV"
           source .work/resolved.env
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
-          echo "ImmortalWrt $FIRMWARE_VERSION · Flippy $KERNEL_RELEASE · Argon $ARGON_PACKAGE_VERSION"
+          echo "ImmortalWrt $FIRMWARE_VERSION · Flippy $KERNEL_RELEASE · Carbon $CARBON_PACKAGE_VERSION"
 
       - name: 校验发布标签
         if: inputs.publish
@@ -181,7 +181,7 @@ jobs:
             app_version=$(awk -F= '$1=="luci-app-homeproxy" { print $2 }' firmware/resolved-package-versions.txt)
             core_version=$(awk -F= '$1=="sing-box" { print $2 }' firmware/resolved-package-versions.txt)
             [[ -n "$app_version" && -n "$core_version" ]]
-            printf 'Argon %s · HomeProxy %s · sing-box %s\n\n' "$ARGON_PACKAGE_VERSION" "$app_version" "$core_version"
+            printf 'Carbon %s · HomeProxy %s · sing-box %s\n\n' "$CARBON_PACKAGE_VERSION" "$app_version" "$core_version"
             printf '默认地址：`192.168.2.2` · 用户：`root` · 密码：空\n\n'
             printf '[安装说明](https://github.com/%s#-安装到-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
           } > release-notes.md
