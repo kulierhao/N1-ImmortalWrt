@@ -1,56 +1,33 @@
 #!/bin/bash
-#========================================================================
-#
-# This file is licensed under the terms of the GNU General Public
-# License version 2. This program is licensed "as is" without any
-# warranty of any kind, whether express or implied.
-#
-# This file is a part of the make OpenWrt for Amlogic s9xxx tv box
-# https://github.com/ophub/amlogic-s9xxx-openwrt
-#
-# Description: Reset the system to its initial state
-# Copyright (C) 2021- https://github.com/ophub/amlogic-s9xxx-openwrt
-#
-# Command: firstboot
-#
-#=======================================================================
-#
-STEPS="[\033[95m STEPS \033[0m]"
-INFO="[\033[94m INFO \033[0m]"
-SUCCESS="[\033[92m SUCCESS \033[0m]"
-OPTIONS="[\033[93m OPTIONS \033[0m]"
-ERROR="[\033[91m ERROR \033[0m]"
-
-# Output error message and abort script execution
-error_msg() {
-    echo -e "${ERROR} ${1}"
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2021- ophub, https://github.com/ophub/amlogic-s9xxx-openwrt
+# Btrfs /etc recovery, derived from that project's firstboot script.
+set -euo pipefail
+cd /
+snapshot=/.snapshots/etc-000
+[[ $(id -u) == 0 ]] || { echo '请使用 root 执行。' >&2; exit 1; }
+btrfs property get -ts "$snapshot" ro | grep -qx 'ro=true' || {
+    echo '初始只读快照不可用，已停止恢复。' >&2; exit 1;
+}
+printf '是否恢复出厂配置？[yes/no]（默认：no）：'
+answer=''
+read -r answer || exit 1
+[[ "$answer" == yes ]] || { echo '已取消恢复。'; exit 1; }
+# Keep the original subvolume until the replacement exists.
+[[ ! -e /etc.recovery && ! -e /etc.previous ]] || {
+    echo '发现上次恢复目录，请先检查，已停止恢复。' >&2; exit 1;
+}
+btrfs subvolume snapshot "$snapshot" /etc.recovery || {
+    echo '配置快照创建失败，原配置未移动。' >&2; exit 1;
+}
+mv /etc /etc.previous
+if ! mv /etc.recovery /etc; then
+    mv /etc.previous /etc || echo '原配置保存在 /etc.previous，请勿重启。' >&2
+    echo '配置切换失败，已停止恢复。' >&2
     exit 1
-}
-
-# Perform system reset by restoring the initial /etc snapshot
-do_recovery() {
-    snap_name=".snapshots/etc-000"
-    if btrfs subvolume list -rt / | grep "${snap_name}" >/dev/null; then
-        cd /
-        rm -rf etc.backup && mv etc etc.backup
-        if [[ "${?}" -eq "0" ]]; then
-            echo -e "${INFO} Restoring system to initial state..."
-            btrfs subvolume snapshot "${snap_name}" etc
-            [[ "${?}" -eq "0" ]] && rm -rf etc.backup
-
-            sync && sleep 3
-            echo -e "${SUCCESS} System restored successfully, rebooting..." && reboot
-        else
-            rm -rf etc && mv etc.backup etc && sync
-            error_msg "Failed to backup /etc directory, aborting reset!"
-        fi
-    else
-        error_msg "Initial snapshot [ /${snap_name} ] not found, unable to restore!"
-    fi
-}
-
-echo -e "${STEPS} Welcome to the System Reset Tool."
-[[ -x "/sbin/firstboot" ]] || error_msg "Please grant execution permission: [ chmod +x /sbin/firstboot ]"
-
-# Perform system reset
-do_recovery
+fi
+sync
+# A failed cleanup must not claim the reset failed after a successful switch.
+btrfs subvolume delete /etc.previous || echo '旧配置保留在 /etc.previous。' >&2
+echo '出厂配置已恢复，正在重启。'
+reboot

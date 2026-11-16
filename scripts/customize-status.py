@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Hash adaptation: Copyright 2009-2010 Jo-Philipp Wich; algorithm by Paul Hsieh.
+"""Add one native table row and a standard LuCI LMO translation catalog."""
+import hashlib
+import json
+import struct
+import sys
+from pathlib import Path
+
+# SuperFastHash and LMO layout follow OpenWrt LuCI's po2lmo.c/lib/lmo.c.
+# Hash algorithm by Paul Hsieh; LuCI implementation by Jo-Philipp Wich,
+# Apache-2.0. https://github.com/openwrt/luci/tree/master/modules/luci-base/src
+# Keep the usual LuCI _('...') API; do not branch on browser language in the view.
+def sfh(data):
+    mask = 0xffffffff
+    def u(x): return x & mask
+    def word(i): return data[i] | data[i+1] << 8
+    h = len(data)
+    end = len(data) // 4 * 4
+    for i in range(0, end, 4):
+        h = u(h + word(i))
+        tmp = u(word(i+2) << 11) ^ h
+        h = u(h << 16) ^ tmp
+        h = u(h + (h >> 11))
+    rem = len(data) % 4
+    if rem == 3:
+        h = u(h + word(end)); h = u(h ^ u(h << 16))
+        c = data[end+2] if data[end+2] < 128 else data[end+2] - 256
+        h = u(h ^ u(c << 18)); h = u(h + (h >> 11))
+    elif rem == 2:
+        h = u(h + word(end)); h = u(h ^ u(h << 11)); h = u(h + (h >> 17))
+    elif rem == 1:
+        c = data[end] if data[end] < 128 else data[end] - 256
+        h = u(h + c); h = u(h ^ u(h << 10)); h = u(h + (h >> 1))
+    h = u(h ^ u(h << 3)); h = u(h + (h >> 5))
+    h = u(h ^ u(h << 4)); h = u(h + (h >> 17))
+    h = u(h ^ u(h << 25)); h = u(h + (h >> 6))
+    return h
+
+
+def catalog(messages):
+    blob = bytearray(); entries = []
+    for key, value in messages.items():
+        value = value.encode()
+        entries.append((sfh(key.encode()), 1, len(blob), len(value)))
+        blob.extend(value); blob.extend(b'\0' * (-len(value) % 4))
+    offset = len(blob)
+    for entry in sorted(entries): blob.extend(struct.pack('>IIII', *entry))
+    blob.extend(struct.pack('>I', offset))
+    return blob
+
+
+def customize(root):
+    path = root / 'www/luci-static/resources/view/status/include/10_system.js'
+    original = path.read_bytes()
+    text = original.decode()
+    # Insert at the field boundary; preserve native table and sensor rendering.
+    import re
+    pattern = r"(?m)^(\s*)_\('Kernel Version'\),"
+    assert len(re.findall(pattern, text)) == 1, 'Unknown status view layout'
+    text = re.sub(pattern, lambda m: m[1] + "_('Maintainer'),       'SpadesV',\n" + m.group(0), text)
+    path.write_text(text)
+    directory = root / 'usr/lib/lua/luci/i18n'
+    directory.mkdir(parents=True, exist_ok=True)
+    project = Path(__file__).resolve().parents[1]
+    for file in (project / 'config/i18n').glob('*.json'):
+        (directory / f'n1.{file.stem}.lmo').write_bytes(catalog(json.loads(file.read_text())))
+    (root / 'etc/n1-build/status-upstream-sha256').write_text(hashlib.sha256(original).hexdigest() + '\n')
+
+
+if __name__ == '__main__': customize(Path(sys.argv[1]))

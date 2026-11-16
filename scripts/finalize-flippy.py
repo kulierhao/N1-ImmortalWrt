@@ -35,7 +35,9 @@ for src, dst in {
     'balethirq.pl': 'usr/sbin/balethirq.pl',
 }.items():
     copy(packit / 'files' / src, root / dst, True)
-copy(packit / 'files/s905d/balance_irq', root / 'etc/balance_irq')
+subprocess.run([sys.executable, str(project / 'scripts/clean-backup.py'),
+                str(root / 'usr/sbin/openwrt-backup')], check=True)
+copy(packit / 'files/s905d/balance_irq' , root / 'etc/balance_irq')
 copy(project / 'files/common/sbin/firstboot', root / 'sbin/firstboot', True)
 # Clean installation uses the read-only factory /etc snapshot created below.
 subprocess.run([sys.executable, str(project / 'scripts/clean-installer.py'),
@@ -115,8 +117,8 @@ assert 'docker' not in (root / 'etc/first_run.sh').read_text().lower()
 assert (root / 'etc/shadow').read_text().splitlines()[0].split(':')[1] == ''
 report = {'distribution_files_sha256': restored, 'packager': 'unifreq/openwrt_packit',
           'install_model_id': 11, 'installer_optional_app_setup': False,
-          'install_default': 'migrate current settings; preserve existing eMMC bootloader',
-          'fresh_install_option': '--fresh', 'runtime_tested': False}
+          'install_default': 'factory system and boot files; preserve existing eMMC bootloader',
+          'factory_install': True, 'runtime_tested': False}
 (root / 'etc/n1-build/native-audit.json').write_text(json.dumps(report, indent=2) + '\n')
 (project / 'dist/native-audit.json').write_text(json.dumps(report, indent=2) + '\n')
 # Record only hashes and source identifiers; no private credentials.

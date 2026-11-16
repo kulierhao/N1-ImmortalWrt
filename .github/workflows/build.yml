@@ -46,6 +46,8 @@ jobs:
           [[ "$GITHUB_REF" == refs/heads/main ]]
           [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
           [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
+          stamp="${RELEASE_TAG##*-}"
+          [[ $(date -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2}" +%Y%m%d) == "$stamp" ]]
 
       - name: 检查源码与构建配置
         id: config
@@ -76,6 +78,9 @@ jobs:
           python3 tests/test_install_modes.py .work/flippy/files/openwrt-install-amlogic
           python3 tests/test_finalize.py .work/flippy
           python3 tests/test_network_sync.py
+          python3 tests/test_maintenance.py .work/flippy
+          python3 tests/test_status.py
+          python3 tests/test_factory.py
 
       - name: 构建 ImmortalWrt 根文件系统
         run: bash scripts/build-rootfs.sh
@@ -114,7 +119,13 @@ jobs:
       RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
       - name: 下载构建产物
-        run: gh run download "$GITHUB_RUN_ID" --name "n1-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --dir firmware
+        run: |
+          set -euo pipefail
+          artifact=$(gh api --paginate "repos/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}/artifacts" |
+            jq -rs --arg prefix "n1-native-${GITHUB_RUN_ID}-" '[.[].artifacts[] | select((.name | startswith($prefix)) and (.expired == false))] | sort_by(.created_at) | last | .name // empty')
+          test -n "$artifact"
+          gh run download "$GITHUB_RUN_ID" --name "$artifact" --dir firmware
+          grep -Fx "Project commit: ${GITHUB_SHA}" firmware/image-audit.txt
 
       - name: 校验固件完整性
         run: |
@@ -131,12 +142,21 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
-          # Refuse an existing tag, including an interrupted earlier release.
-          if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" > tag.json 2> tag-error.txt; then
-            echo '发布标签已存在，已停止发布。' >&2
-            exit 1
+          if gh api "repos/${GH_REPO}/releases/tags/${RELEASE_TAG}" > release.json 2> release-error.txt; then
+            jq -e --arg sha "$GITHUB_SHA" '.draft == true and .target_commitish == $sha' release.json >/dev/null || {
+              echo '发布版本已存在，或草稿来源与本次构建不一致。' >&2
+              exit 1
+            }
+            resume=true
+          else
+            grep -q 'HTTP 404' release-error.txt
+            if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" > tag.json 2> tag-error.txt; then
+              echo '发布标签已存在，已停止发布。' >&2
+              exit 1
+            fi
+            grep -q 'HTTP 404' tag-error.txt
+            resume=false
           fi
-          grep -q 'HTTP 404' tag-error.txt
           source firmware/build.env
           [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
           {
@@ -145,7 +165,14 @@ jobs:
             printf '默认地址：`192.168.2.2` · 用户：`root` · 密码：空\n\n'
             printf '[安装说明](https://github.com/%s#-安装到-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
           } > release-notes.md
-          gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
-            --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
-          gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/SHA256SUMS
-          gh release edit "$RELEASE_TAG" --draft=false --latest
+          if [ "$resume" = false ]; then
+            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+              --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
+          else
+            gh release edit "$RELEASE_TAG" --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
+          fi
+          gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/SHA256SUMS --clobber
+          gh release download "$RELEASE_TAG" --dir verify --pattern '*.img.gz' --pattern SHA256SUMS
+          cmp firmware/release/SHA256SUMS verify/SHA256SUMS
+          (cd verify; sha256sum -c SHA256SUMS)
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest

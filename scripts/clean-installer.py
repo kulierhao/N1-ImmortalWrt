@@ -1,47 +1,119 @@
 #!/usr/bin/env python3
-"""Remove optional Docker/AdGuard setup from the pinned eMMC installer only."""
+"""Adapt the pinned N1 installer for verified factory-only installation."""
 from pathlib import Path
+import re
 import sys
 
 
 def clean(source):
-    start = '        cat >etc/docker/daemon.json <<EOF\n'
-    end = '        echo "Edit configuration file ..."\n'
-    assert source.count(start) == source.count(end) == 1, 'Unknown installer application block'
-    a, b = source.index(start), source.index(end)
-    assert a < b
-    result = source[:a] + source[b:]
-    for line in [
-        '        ln -sf ../init.d/dockerd S99dockerd\n',
-        'mkdir -p /mnt/${EMMC_NAME}p4/docker /mnt/${EMMC_NAME}p4/AdGuardHome/data\n',
-    ]:
-        assert result.count(line) == 1, 'Unknown installer optional setup'
-        result = result.replace(line, '')
-    assert 'docker' not in result.lower() and 'adguard' not in result.lower()
-    # Declining mainline U-Boot must also mean preserve the existing vendor loader
-    # unless the owner explicitly selects the bundled vendor image.
-    anchor = '# backup old bootloader\n'
-    assert result.count(anchor) == 1
-    result = result.replace(anchor, '''# N1: preserve existing eMMC bootloader by default.
-[[ "${N1_WRITE_VENDOR_BOOTLOADER:-0}" == 1 ]] || ANDROID_UBOOT=""
+    def replace(old, new):
+        nonlocal source
+        assert source.count(old) == 1, f'Unknown installer layout: {old[:70]}'
+        source = source.replace(old, new)
+
+    a = source.index('        cat >etc/docker/daemon.json <<EOF\n')
+    b = source.index('        echo "Edit configuration file ..."\n', a)
+    source = source[:a] + source[b:]
+    replace('        ln -sf ../init.d/dockerd S99dockerd\n', '')
+    replace('mkdir -p /mnt/${EMMC_NAME}p4/docker /mnt/${EMMC_NAME}p4/AdGuardHome/data\n', '')
+    replace('#!/bin/bash\n', '#!/bin/bash\nset -o pipefail\n')
+    # Direct calls cannot bypass confirmation and factory checks in the frontend.
+    anchor = '# Encountered a serious error, abort the script execution\n'
+    replace(anchor, '''if [[ "${N1_FACTORY_INSTALL:-}" != 1 ]]; then
+    echo '请使用 emmc 命令安装。' >&2
+    exit 1
+fi
 
 ''' + anchor)
-    old = '            (cd / && tar cf - $src) | tar xf -\n'
-    assert result.count(old) == 1
-    result = result.replace(old, '''            if [[ "${N1_INSTALL_MODE:-migrate}" == fresh && "$src" == etc ]]; then
-                # Copy factory /etc, not the USB system's live password/config.
-                (cd /.snapshots/etc-000 && tar cf - .) | tar xf - -C etc || error_msg "Factory etc copy failed"
-            elif [[ "${N1_INSTALL_MODE:-migrate}" == fresh && "$src" == root ]]; then
-                # Preserve the loader backup, not live SSH keys/history.
-                cp -a /root/BackupOldBootloader.img root/ || error_msg "Bootloader backup copy failed"
-            else
-                (cd / && tar cf - "$src") | tar xf - || error_msg "System copy failed: $src"
-            fi
+    replace('# backup old bootloader\n', '''# N1: preserve existing eMMC bootloader by default.
+[[ "${N1_WRITE_VENDOR_BOOTLOADER:-0}" == 1 ]] || ANDROID_UBOOT=""
+
+# backup old bootloader
 ''')
-    # Do not mask a source tar failure behind a successful destination tar.
-    assert result.startswith('#!/bin/bash\n')
-    result = result.replace('#!/bin/bash\n', '#!/bin/bash\nset -o pipefail\n', 1)
-    return result
+    replace('EMMC_DEVPATH="/dev/${EMMC_NAME}"\n', 'EMMC_DEVPATH="/dev/${EMMC_NAME}"\n[[ "$EMMC_DEVPATH" == "${N1_EMMC_DEVICE:?}" ]] || error_msg "目标 eMMC 与确认设备不一致"\n')
+    # Keep the original partition layout, but never guess by mountpoint names.
+    a = source.index('swapoff -a\n')
+    b = source.index('# Delete old partition if exists', a)
+    source = source[:a] + '''swapoff -a || error_msg "无法停用交换分区"
+mapfile -t target_ids < <(lsblk -ln -o MAJ:MIN "/dev/${EMMC_NAME}")
+for id in "${target_ids[@]}"; do
+    while IFS= read -r escaped; do
+        [[ -n "$escaped" ]] || continue
+        printf -v mount_path '%b' "$escaped"
+        umount "$mount_path" || error_msg "无法卸载目标分区：$mount_path"
+    done < <(awk -v id="$id" '$3 == id { print length($5), $5 }' /proc/self/mountinfo | sort -rn | cut -d ' ' -f2-)
+done
+for id in "${target_ids[@]}"; do
+    if awk -v id="$id" '$3 == id { found=1 } END { exit !found }' /proc/self/mountinfo; then
+        error_msg "目标设备仍有挂载点，已停止安装"
+    fi
+done
+
+''' + source[b:]
+    replace('        rm -rf /boot/\'System Volume Information/\'\n', '')
+    replace('        (cd /boot && tar cf - .) | tar xf -\n',
+            '        tar -xzpf /.factory/boot.tar.gz || error_msg "出厂启动文件解压失败"\n        sha256sum -c /.factory/boot-files.sha256 >/dev/null || error_msg "启动文件校验失败"\n')
+    a = source.index('        COPY_SRC=')
+    b = source.index('        echo "Copy complete."', a)
+    source = source[:a] + '''        echo "正在安装出厂系统文件 ..."
+        tar -xzpf /.factory/rootfs.tar.gz || error_msg "出厂系统解压失败"
+        sha256sum -c /.factory/system-files.sha256 >/dev/null || error_msg "系统文件校验失败"
+        # eMMC already has four partitions; do not run USB expansion again.
+        cp -f etc/rc.local.orig etc/rc.local || error_msg "启动配置生成失败"
+        rm -f etc/first_run.sh etc/part_size etc/rc.local.orig
+        rm -f etc/dropbear/dropbear_*_host_key etc/ssh/ssh_host_* etc/uhttpd.crt etc/uhttpd.key etc/urandom.seed
+        sync || error_msg "系统文件写入失败"
+''' + source[b:]
+    # The factory boot archive determines the image format, not a modified USB kernel.
+    replace('K510="1"\n', 'K510="${N1_FACTORY_K510:?}"\n')
+    replace('[[ "$(hexdump -n 15 -x "/boot/zImage" 2>/dev/null | head -n 1 | awk \'{print $7}\')" == "0108" ]] && K510="0"\n', '')
+    replace('    dd if=/dev/zero of=/dev/${EMMC_NAME} bs=512 count=1 && sync\n', '')
+    a = source.index('        cd /mnt/${EMMC_NAME}p2/etc/rc.d\n')
+    b = source.index('        cd /mnt/${EMMC_NAME}p2/etc\n', a)
+    source = source[:a] + source[b:]
+    # Critical operations have explicit errors; do not add blanket set -e to legacy loops.
+    lines = []
+    for line in source.splitlines():
+        stripped = line.strip()
+        if re.match(r'^(mkfs\.|dd |cp |mv |mkdir |ln |btrfs subvolume create |btrfs subvolume snapshot )', stripped) and 'error_msg' not in line:
+            line += ' || error_msg "安装写入步骤失败"'
+        if stripped.startswith('cd '):
+            if line.rstrip().endswith('&&'):
+                line = line.rstrip()[:-2].rstrip()
+            line += ' || error_msg "无法进入目标目录"'
+        if stripped == 'sync':
+            line += ' || error_msg "写入同步失败"'
+        if stripped in ('uEnv.txt', 'extlinux/extlinux.conf'):
+            line += ' || error_msg "启动参数写入失败"'
+        if re.match(r'^cat >fstab <<EOF$', stripped):
+            line += ' || error_msg "挂载配置写入失败"'
+        lines.append(line)
+    source = '\n'.join(lines) + '\n'
+    # Confirm copied boot UUID and initial snapshot before reporting success.
+    replace('        echo "complete."\n        cd / || error_msg "无法进入目标目录"\n        umount -f /mnt/${EMMC_NAME}p1',
+            '''        grep -Fq "root=UUID=${ROOTFS1_UUID}" uEnv.txt || error_msg "启动 UUID 核验失败"
+        echo "complete."
+        cd / || error_msg "无法进入目标目录"
+        umount -f /mnt/${EMMC_NAME}p1''')
+    replace('        sync || error_msg "写入同步失败"\n\n        cd / || error_msg "无法进入目标目录"\n        umount -f /mnt/${EMMC_NAME}p2',
+            '''        btrfs property get -ts .snapshots/etc-000 ro | grep -qx 'ro=true' || error_msg "初始快照核验失败"
+        grep -Fq "${ROOTFS1_UUID}" etc/fstab || error_msg "根分区 UUID 核验失败"
+        sync || error_msg "写入同步失败"
+
+        cd / || error_msg "无法进入目标目录"
+        umount -f /mnt/${EMMC_NAME}p2''')
+    # Check all target filesystems and leave no target mounted on success.
+    replace('echo "Successful installed, please unplug the USB, re-insert the power supply to start the openwrt."',
+            '''awk -v device="/dev/${EMMC_NAME}p4" -v target="/mnt/${EMMC_NAME}p4" '$1 == device && $2 == target && $3 == "btrfs" { found=1 } END { exit !found }' /proc/mounts || error_msg "共享分区挂载核验失败"
+btrfs device stats /mnt/${EMMC_NAME}p4 >/dev/null || error_msg "共享分区核验失败"
+sync || error_msg "最终写入同步失败"
+umount /mnt/${EMMC_NAME}p4 || error_msg "共享分区卸载失败"
+echo "安装完成。请正常关机，断电并移除 U 盘后，再重新上电。"''')
+    source = source.replace('        umount -f /mnt/${EMMC_NAME}p1\n', '        umount /mnt/${EMMC_NAME}p1 || error_msg "启动分区卸载失败"\n')
+    source = source.replace('        umount -f /mnt/${EMMC_NAME}p2\n', '        umount /mnt/${EMMC_NAME}p2 || error_msg "根分区卸载失败"\n')
+    assert 'docker' not in source.lower() and 'adguard' not in source.lower()
+    assert 'tar cf - $src' not in source and '(cd /boot &&' not in source
+    return source
 
 
 if __name__ == '__main__':

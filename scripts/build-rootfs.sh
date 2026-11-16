@@ -122,6 +122,8 @@ elif ! grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"; then
 fi
 grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 
+python3 "$project/scripts/customize-status.py" "$tree"
+
 # Retain official source identifiers for provenance.
 sed -i -E '/^DISTRIB_(SOURCEREPO|SOURCECODE|SOURCEBRANCH)=/d' "$tree/etc/openwrt_release"
 cat >> "$tree/etc/openwrt_release" <<EOF2

@@ -27,6 +27,19 @@ if ! mount -t btrfs -o ro,rescue=nologreplay,subvolid=5 "${loop}p2" "$temp/root"
 fi
 mount -o ro "${loop}p1" "$temp/boot"
 root="$temp/root"
+# The USB installer must use verified factory content, not the live USB root.
+(cd "$root/.factory"; sha256sum -c SHA256SUMS)
+tar -tzf "$root/.factory/rootfs.tar.gz" >/dev/null
+tar -tzf "$root/.factory/boot.tar.gz" >/dev/null
+python3 - "$root/.factory/rootfs.tar.gz" <<'PYFACTORY'
+import sys,tarfile
+with tarfile.open(sys.argv[1]) as archive:
+    names=set(archive.getnames())
+    assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
+    assert archive.extractfile('etc/shadow').read().splitlines()[0].split(b':')[1] == b''
+    assert not any(n.startswith(('root/.ssh','root/.ash_history','etc/dropbear/dropbear_','etc/ssh/ssh_host_')) for n in names)
+    assert not any(m.uid != 0 or m.gid != 0 for m in archive)
+PYFACTORY
 # Btrfs firstboot recovery requires this initial read-only Btrfs snapshot.
 btrfs subvolume list "$root" | grep -Eq 'path \.snapshots/etc-000$'
 btrfs property get -ts "$root/.snapshots/etc-000" ro | grep -qx 'ro=true'

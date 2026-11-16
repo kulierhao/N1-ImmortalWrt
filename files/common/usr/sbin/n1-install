@@ -2,37 +2,46 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Frontend only; retain the pinned Flippy installer disk/boot/copy implementation.
 set -eu
-mode=migrate
+mode=fresh
 vendor=0
 for option in "$@"; do
     case "$option" in
-        --fresh) mode=fresh ;;
+        --fresh) : ;;
         --vendor-bootloader) vendor=1 ;;
-        *) echo 'Usage: emmc [--fresh] [--vendor-bootloader]' >&2; exit 1 ;;
+        *) echo '用法：emmc [--vendor-bootloader]' >&2; exit 1 ;;
     esac
 done
-[ "$(id -u)" -eq 0 ] || { echo 'Run as root.' >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo '请使用 root 执行。' >&2; exit 1; }
 model="$(tr -d '\000' < /proc/device-tree/model)"
-case "$model" in *'Phicomm N1'*) ;; *) echo "Not a Phicomm N1: $model" >&2; exit 1 ;; esac
+case "$model" in *'Phicomm N1'*) ;; *) echo "设备不是斐讯 N1：$model" >&2; exit 1 ;; esac
 rootdev="$(df / | awk 'NR==2 {print $1}')"
-case "$rootdev" in /dev/sd*[0-9]) ;; *) echo 'Boot this image from a USB drive before installing.' >&2; exit 1 ;; esac
+case "$rootdev" in /dev/sd*[0-9]) ;; *) echo '请先从本固件的 U 盘系统启动。' >&2; exit 1 ;; esac
 count=0
+target=''
 for path in /sys/block/mmcblk*/device/type; do
     [ -f "$path" ] || continue
-    if [ "$(cat "$path")" = MMC ]; then count=$((count + 1)); fi
+    if [ "$(cat "$path")" = MMC ]; then
+        count=$((count + 1))
+        target="${path%/device/type}"
+        target="/dev/${target##*/}"
+    fi
 done
-[ "$count" -eq 1 ] || { echo 'Expected exactly one eMMC device.' >&2; exit 1; }
-[ -s /boot/dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb ]
-[ -s /lib/u-boot/u-boot-2015-phicomm-n1.bin ]
-if [ "$mode" = fresh ]; then
-    [ -d /.snapshots/etc-000 ] || { echo 'Factory snapshot missing.' >&2; exit 1; }
-    btrfs property get -ts /.snapshots/etc-000 ro | grep -qx 'ro=true'
-fi
-if [ "$mode" = fresh ]; then
-    echo '安装模式：恢复出厂配置。'
-else
-    echo '安装模式：保留当前密码与配置。'
-fi
+[ "$count" -eq 1 ] || { echo '无法唯一确定内置 eMMC，已停止安装。' >&2; exit 1; }
+[ -s /.factory/rootfs.tar.gz ] && [ -s /.factory/boot.tar.gz ] || {
+    echo '出厂安装文件缺失，已停止安装。' >&2; exit 1;
+}
+echo '正在校验出厂安装文件 ...'
+(cd /.factory && sha256sum -c SHA256SUMS >/dev/null) || {
+    echo '出厂安装文件校验失败，已停止安装。' >&2; exit 1;
+}
+tar -tzf /.factory/rootfs.tar.gz >/dev/null
+tar -tzf /.factory/boot.tar.gz >/dev/null
+N1_FACTORY_K510="$(cat /.factory/boot-mode)"
+case "$N1_FACTORY_K510" in 0|1) ;; *) echo '出厂引导信息无效。' >&2; exit 1 ;; esac
+export N1_FACTORY_K510 N1_FACTORY_INSTALL=1
+export N1_EMMC_DEVICE="$target"
+echo "目标设备：$target（内置 eMMC）"
+echo '安装模式：全新安装，不保留 U 盘密码与配置。'
 if [ "$vendor" -eq 1 ]; then
     echo '引导处理：写入随附的 N1 厂商引导。'
 else

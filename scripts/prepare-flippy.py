@@ -15,6 +15,7 @@ s = s[:start] + '''create_fstab_config
 copy_uboot_to_fs
 config_first_run
 python3 "$N1_PROJECT/scripts/finalize-flippy.py" "$TGT_ROOT" "$TGT_BOOT" "$PWD" "$ROOTFS_UUID" || exit 1
+bash "$N1_PROJECT/scripts/create-factory.sh" "$TGT_ROOT" "$TGT_BOOT" || exit 1
 create_snapshot "etc-000"
 btrfs property get -ts "$TGT_ROOT/.snapshots/etc-000" ro | grep -qx 'ro=true' || exit 1
 sync
@@ -68,5 +69,17 @@ a = s.index('# 新分区建立成功后, 允许在非EMMC设备上也启用docke
 b = s.index('echo "clean ... "', a)
 s = s[:a] + s[b:]
 assert 'docker' not in s.lower() and 'adguard' not in s.lower()
+# Expansion errors retain the startup entry and report failure, rather than
+# silently deleting the only record that expansion did not complete.
+s = s.replace('#!/bin/bash\n', '#!/bin/bash\nset -o pipefail\nn1_expand_fail() { logger -t n1-firstboot "首次扩容失败，请检查分区与存储日志"; exit 1; }\n', 1)
+s = s.replace('    destory_myself\n    exit 1', '    n1_expand_fail')
+s = s.replace('\t      destory_myself\n\t      exit 1', '\t      n1_expand_fail')
+lines = []
+for line in s.splitlines():
+    stripped = line.strip()
+    if (stripped.startswith('parted /dev/') and ' mkpart ' in stripped) or re.match(r'^(mkfs\.|mount -t )', stripped):
+        line += ' || n1_expand_fail'
+    lines.append(line)
+s = '\n'.join(lines) + '\n'
 p.write_text(s)
 print('Prepared pinned Flippy N1 path; optional integrations skipped.')
