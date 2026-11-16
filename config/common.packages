@@ -2,8 +2,8 @@
 luci
 luci-theme-bootstrap
 # Argon 3.x contains its own settings page; do not install old luci-app-argon-config.
-luci-theme-argon~3.1.4-r1
-luci-i18n-argon-config-zh-cn~3.1.4-r1
+luci-theme-argon=3.1.4-r1
+luci-i18n-argon-config-zh-cn=3.1.4-r1
 luci-i18n-base-zh-cn
 luci-i18n-firewall-zh-cn
 luci-i18n-package-manager-zh-cn
@@ -37,6 +37,8 @@ luci-app-ttyd
 luci-i18n-ttyd-zh-cn
 tcpdump
 ethtool
+iperf3
+mtr-nojson
 zoneinfo-asia
 # Retained for the existing hardware/IRQ helper scripts, not SSH decoration.
 perlbase-essential

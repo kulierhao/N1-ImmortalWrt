@@ -123,6 +123,8 @@ fi
 grep -Fq "hostname:string:$DISTRIBUTION" "$system_init"
 
 python3 "$project/scripts/customize-status.py" "$tree"
+python3 "$project/scripts/pin-packages.py" "$tree" "$ARGON_VERSION-r1"
+node "$project/tests/test_package_pins.js" "$tree/www/luci-static/resources/view/package-manager.js"
 
 # Retain official source identifiers for provenance.
 sed -i -E '/^DISTRIB_(SOURCEREPO|SOURCECODE|SOURCEBRANCH)=/d' "$tree/etc/openwrt_release"

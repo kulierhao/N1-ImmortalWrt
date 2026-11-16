@@ -23,7 +23,7 @@
 | 代理管理 | HomeProxy 26.298.29275~c84adb9 |
 | 代理核心 | sing-box 1.12.25-r1 |
 | 系统管理 | 防火墙 · 软件包管理 · ttyd 网页终端 |
-| 诊断工具 | CoreMark · htop · tcpdump · ethtool |
+| 诊断工具 | iperf3 · mtr · CoreMark · htop · tcpdump · ethtool |
 | 安装维护 | eMMC 安装 · 备份与恢复工具 · 关机入口 |
 
 ## 🌐 网络环境
@@ -63,7 +63,7 @@ emmc
 
 默认保留现有底层引导。请保留可用的启动 U 盘和备份。
 
-不使用 LuCI 通用 sysupgrade 升级此镜像。
+升级请使用适用于斐讯 N1 的固件，并按对应项目的升级说明操作。本项目提供的磁盘镜像不用于 LuCI 原生“刷写固件”（sysupgrade）；ImmortalWrt 官方 armsr 通用镜像不能直接替代 N1 适配镜像。
 
 ## 🙏 致谢
 

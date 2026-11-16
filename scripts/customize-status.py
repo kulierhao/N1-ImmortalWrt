@@ -57,9 +57,9 @@ def customize(root):
     text = original.decode()
     # Insert at the field boundary; preserve native table and sensor rendering.
     import re
-    pattern = r"(?m)^(\s*)_\('Kernel Version'\),"
+    pattern = r"_\(['\"]Kernel Version['\"]\)\s*,"
     assert len(re.findall(pattern, text)) == 1, 'Unknown status view layout'
-    text = re.sub(pattern, lambda m: m[1] + "_('Maintainer'),       'SpadesV',\n" + m.group(0), text)
+    text = re.sub(pattern, lambda m: "_('Maintainer'), E('a', { href: 'https://github.com/spadesv/N1-ImmortalWrt', target: '_blank', rel: 'noopener noreferrer' }, 'SpadesV'), " + m.group(0), text)
     path.write_text(text)
     directory = root / 'usr/lib/lua/luci/i18n'
     directory.mkdir(parents=True, exist_ok=True)

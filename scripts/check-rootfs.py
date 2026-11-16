@@ -78,7 +78,7 @@ def target_file(path):
 commands = ['btrfs', 'mkfs.btrfs', 'mkfs.fat', 'mkfs.ext4', 'fatlabel', 'chattr',
             'pv', 'uuidgen', 'fdisk', 'parted', 'blkid', 'lsblk', 'losetup',
             'ipcalc.sh', 'mount', 'umount', 'tar', 'gzip', 'md5sum', 'sha256sum',
-            'awk', 'grep', 'sed', 'find', 'dd', 'sync', 'bash', 'curl', 'poweroff']
+            'iperf3', 'mtr', 'awk', 'grep', 'sed', 'find', 'dd', 'sync', 'bash', 'curl', 'poweroff']
 runtime_tools = {}
 for command in commands:
     candidates = [target_file(root / folder / command)
@@ -88,7 +88,12 @@ for command in commands:
     runtime_tools[command] = str(found.relative_to(root))
 assert any(target_file(root / folder / 'libz.so.1') for folder in ('lib', 'usr/lib')), \
     'zlib required by bundled module tools'
-assert 'hostname:string:ImmortalWrt' in (root / 'etc/init.d/system').read_text()
+world = (root / 'etc/apk/world').read_text().splitlines()
+argon_version = settings['ARGON_VERSION'] + '-r1'
+assert 'luci-theme-argon=' + argon_version in world
+assert 'luci-i18n-argon-config-zh-cn=' + argon_version in world
+assert 'Pinned version' in (root / 'www/luci-static/resources/view/package-manager.js').read_text()
+assert 'hostname:string:ImmortalWrt'  in (root / 'etc/init.d/system').read_text()
 # IRQ helper still needs Perl; do not remove dependencies merely because SSH is simplified.
 for module in ['strict.pm', 'utf8.pm', 'Time/HiRes.pm', 'XSLoader.pm']:
     assert list((root / 'usr/lib/perl5').glob('**/' + module)), module

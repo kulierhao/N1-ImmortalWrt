@@ -21,6 +21,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.count("'SpadesV'")==1
     blob=(root/'usr/lib/lua/luci/i18n/n1.zh-cn.lmo').read_bytes()
     offset=struct.unpack('>I',blob[-4:])[0]
-    key,plural,start,length=struct.unpack('>IIII',blob[offset:-4])
-    assert key==404612684 and plural==1 and blob[start:start+length].decode()=='维护者'
+    entries=[struct.unpack('>IIII',blob[i:i+16]) for i in range(offset,len(blob)-4,16)]
+    key,plural,start,length=next(e for e in entries if e[0]==404612684)
+    assert plural==1 and blob[start:start+length].decode()=='维护者'
+    assert "href: 'https://github.com/spadesv/N1-ImmortalWrt'" in result
+    assert "rel: 'noopener noreferrer'" in result
 print('Native row placement and standard LuCI translation catalog checks passed.')
