@@ -6,7 +6,7 @@
 
 基于 ImmortalWrt 稳定版，采用 Flippy 内核与镜像打包方案，为斐讯 N1 定制的单网口旁路由固件。
 
-[下载构建产物](https://github.com/spadesv/n1-immortalwrt-native/actions)
+[📥 下载固件](https://github.com/spadesv/n1-immortalwrt-native/actions)
 
 ## 📦 固件信息
 
@@ -74,6 +74,6 @@ n1-install
 
 ## 🙏 致谢
 
-[ImmortalWrt](https://github.com/immortalwrt/immortalwrt) · [Flippy](https://github.com/unifreq/openwrt_packit) · [ophub](https://github.com/ophub/amlogic-s9xxx-openwrt) · [HomeProxy](https://github.com/immortalwrt/homeproxy) · [sing-box](https://github.com/SagerNet/sing-box) · [Argon](https://github.com/jerrykuku/luci-theme-argon)
+[OpenWrt / LuCI](https://github.com/openwrt/openwrt) · [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) · [Flippy](https://github.com/unifreq/openwrt_packit) · [ophub](https://github.com/ophub/amlogic-s9xxx-openwrt) · [HomeProxy](https://github.com/immortalwrt/homeproxy) · [sing-box](https://github.com/SagerNet/sing-box) · [Argon](https://github.com/jerrykuku/luci-theme-argon)
 
 由 **SpadesV** 集成与维护，非 ImmortalWrt 官方发布的 N1 固件。项目自有脚本采用 [GPL-2.0-only](LICENSE)，第三方组件适用各自许可证。
