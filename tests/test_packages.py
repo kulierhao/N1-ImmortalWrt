@@ -37,9 +37,12 @@ with tempfile.TemporaryDirectory() as temporary:
         (image / name).mkdir()
     factory = image / '.factory'
     factory.mkdir()
-    with tarfile.open(factory / 'rootfs.tar.gz', 'w:gz') as archive:
-        for name in ['root', 'etc', 'bin', 'sbin', 'lib', 'opt', 'usr', 'www']:
-            archive.add(image / name, arcname=name)
+    def rebuild_factory():
+        with tarfile.open(factory / 'rootfs.tar.gz', 'w:gz') as archive:
+            for name in ['root', 'etc', 'bin', 'sbin', 'lib', 'opt', 'usr', 'www']:
+                archive.add(image / name, arcname=name)
+
+    rebuild_factory()
     digest = hashlib.sha256(b'core binary').hexdigest()
     write(factory / 'system-files.sha256', digest + '  usr/bin/core\n')
     write(live / 'etc/apk/world', 'base\nextra-app\nextra-tls=2\n')
@@ -124,11 +127,14 @@ printf '%s\\n' "$package_count" "$prepared_root"
     # A same-name target-release feed must never be silently replaced.
     conflicting_feed = image / 'etc/apk/repositories.d/customfeeds.list'
     write(conflicting_feed, 'https://new.example/feeds\n')
+    rebuild_factory()
     assert run().returncode != 0
     assert not calls.exists(), 'Feed conflict must abort before invoking APK'
     write(conflicting_feed, 'https://custom.example/packages\n')
+    rebuild_factory()
     assert run().returncode == 0
     conflicting_feed.unlink()
+    rebuild_factory()
     for mode in ['unavailable', 'new-kmod', 'install-failure', 'broken', 'replace-core']:
         result = run(mode)
         assert result.returncode != 0, mode
