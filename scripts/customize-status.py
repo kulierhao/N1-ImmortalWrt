@@ -5,6 +5,8 @@
 """Add one native table row and a standard LuCI LMO translation catalog."""
 import hashlib
 import json
+import os
+import re
 import struct
 import sys
 from pathlib import Path
@@ -52,16 +54,34 @@ def catalog(messages):
     return blob
 
 
+def build_revision(source, run_number='', run_attempt=''):
+    short_hash = source[:7] if re.fullmatch(r'[0-9a-f]{40}', source) else ''
+    if run_number:
+        if not (re.fullmatch(r'[1-9][0-9]*', run_number) and
+                re.fullmatch(r'[1-9][0-9]*', run_attempt) and short_hash):
+            raise ValueError('Invalid Actions build identity')
+        revision = 'r' + run_number
+        if run_attempt != '1':
+            revision += '.' + run_attempt
+        return revision + ' · ' + short_hash
+    return short_hash or 'local'
+
+
 def customize(root):
+    metadata = root / 'etc/n1-build'
+    revision = build_revision((metadata / 'source-commit').read_text().strip(),
+                              os.environ.get('GITHUB_RUN_NUMBER', ''),
+                              os.environ.get('GITHUB_RUN_ATTEMPT', ''))
     path = root / 'www/luci-static/resources/view/status/include/10_system.js'
     original = path.read_bytes()
     text = original.decode()
     # Insert at the field boundary; preserve native table and sensor rendering.
-    import re
     pattern = r"_\(['\"]Local Time['\"]\)\s*,"
     assert len(re.findall(pattern, text)) == 1, 'Unknown status view layout'
-    text = re.sub(pattern, lambda m: "_('Firmware Maintainer'), E('a', { href: 'https://github.com/spadesv/N1-ImmortalWrt', target: '_blank', rel: 'noopener noreferrer' }, 'SpadesV'), " + m.group(0), text)
+    maintainer = "_('Firmware Maintainer'), E('span', {}, [E('a', { href: 'https://github.com/spadesv/N1-ImmortalWrt', target: '_blank', rel: 'noopener noreferrer' }, 'SpadesV'), " + json.dumps(' (' + revision + ')', ensure_ascii=False) + "]), "
+    text = re.sub(pattern, lambda m: maintainer + m.group(0), text)
     path.write_text(text)
+    (metadata / 'build-revision').write_text(revision + '\n')
     directory = root / 'usr/lib/lua/luci/i18n'
     directory.mkdir(parents=True, exist_ok=True)
     project = Path(__file__).resolve().parents[1]
