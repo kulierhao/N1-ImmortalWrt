@@ -3,9 +3,13 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Stable channel / integrity / version-matching resolver regression tests."""
 import importlib.util
+import hashlib
+import io
 import tarfile
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 project = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -118,4 +122,60 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("Accepted kernel without N1 DTB")
 
-print("Latest stable Flippy 6.12 and signed Carbon APK resolution checks passed.")
+def http_error(code):
+    return HTTPError("https://example.invalid", code, "fixture", {}, None)
+
+
+# Transient requests may recover. Permanent errors and bad integrity never do.
+with patch.object(module.time, "sleep"), patch.object(
+        module.urllib.request, "urlopen",
+        side_effect=[http_error(503), URLError("temporary"), io.BytesIO(b'{"ok":true}')]) as request:
+    assert module.read_response("https://example.invalid", {}, as_json=True) == {"ok": True}
+    assert request.call_count == 3
+for failure in (http_error(404), http_error(403)):
+    with patch.object(module.time, "sleep"), patch.object(
+            module.urllib.request, "urlopen", side_effect=failure) as request:
+        try:
+            module.read_response("https://example.invalid", {})
+        except HTTPError as error:
+            assert error.code == failure.code
+        else:
+            raise AssertionError("Accepted permanent HTTP error")
+        assert request.call_count == 1
+with patch.object(module.time, "sleep"), patch.object(
+        module.urllib.request, "urlopen", side_effect=http_error(429)) as request:
+    try:
+        module.read_response("https://example.invalid", {})
+    except HTTPError:
+        pass
+    else:
+        raise AssertionError("Retried forever or accepted rate limit")
+    assert request.call_count == 4
+
+with tempfile.TemporaryDirectory() as temp:
+    target = Path(temp) / "kernel.tar.gz"
+    payload = b"complete kernel fixture"
+    entry = {"url": "https://example.invalid/kernel.tar.gz", "size": len(payload),
+             "sha256": hashlib.sha256(payload).hexdigest()}
+    with patch.object(module.time, "sleep"), patch.object(
+            module.urllib.request, "urlopen",
+            side_effect=[io.BytesIO(payload[:4]), io.BytesIO(payload)]) as request:
+        module.download(entry, target)
+        assert request.call_count == 2
+    assert target.read_bytes() == payload
+    assert not target.with_suffix(".gz.partial").exists()
+    with patch.object(module.urllib.request, "urlopen") as request:
+        module.download(entry, target)
+        request.assert_not_called()
+    target.unlink()
+    with patch.object(module.urllib.request, "urlopen", return_value=io.BytesIO(b"x" * len(payload))) as request:
+        try:
+            module.download(entry, target)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Accepted a bad kernel checksum")
+        assert request.call_count == 1
+    assert not target.exists() and not target.with_suffix(".gz.partial").exists()
+
+print("Stable resolution, bounded network retries and fail-closed download checks passed.")

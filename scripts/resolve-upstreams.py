@@ -7,11 +7,14 @@ Only the Flippy 6.12 series and currently selected ImmortalWrt stable
 maintenance branch are eligible. Pin each resolved input for this build.
 """
 import hashlib
+import http.client
 import json
 import os
 import re
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -23,6 +26,30 @@ FIRMWARE_INDEX = "https://downloads.immortalwrt.org/releases/"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")
 # Reviewed Carbon APK public key; a rotated key requires manual approval.
 CARBON_KEY_SHA256 = "c5187568040b024559e6dddbd752c4661455b0ccfb94a66b013f05eb28ef9a0b"
+
+
+def retry_network(operation):
+    for attempt in range(4):
+        try:
+            return operation()
+        except (urllib.error.URLError, TimeoutError, ConnectionError,
+                http.client.HTTPException) as error:
+            if (isinstance(error, urllib.error.HTTPError) and
+                    error.code not in (408, 429, 500, 502, 503, 504)):
+                raise
+            if attempt == 3:
+                raise
+        print("Upstream connection interrupted; retrying", file=sys.stderr)
+        time.sleep(2 ** attempt)
+
+
+def read_response(url, headers, *, as_json=False):
+    def request():
+        with urllib.request.urlopen(
+                urllib.request.Request(url, headers=headers), timeout=45) as response:
+            payload = response.read()
+        return json.loads(payload) if as_json else payload.decode("utf-8")
+    return retry_network(request)
 
 
 def sha256(value):
@@ -162,8 +189,7 @@ def read_text(url):
     if not url.startswith(FIRMWARE_INDEX):
         raise ValueError("Unexpected ImmortalWrt URL")
     headers = {"User-Agent": "N1-ImmortalWrt-build-resolver"}
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45) as response:
-        return response.read().decode("utf-8")
+    return read_response(url, headers)
 
 
 def api_release(repository, path):
@@ -173,8 +199,7 @@ def api_release(repository, path):
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if token:
         headers["Authorization"] = "Bearer " + token
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45) as response:
-        return json.load(response)
+    return read_response(url, headers, as_json=True)
 
 
 def api_branch(repository, name):
@@ -184,8 +209,7 @@ def api_branch(repository, name):
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if token:
         headers["Authorization"] = "Bearer " + token
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45) as response:
-        return json.load(response)
+    return read_response(url, headers, as_json=True)
 
 
 def download(asset, destination):
@@ -196,7 +220,7 @@ def download(asset, destination):
     else:
         temp = destination.with_suffix(destination.suffix + ".partial")
         temp.unlink(missing_ok=True)
-        try:
+        def transfer():
             request = urllib.request.Request(
                 asset["url"], headers={"User-Agent": "N1-ImmortalWrt-build-resolver"})
             with urllib.request.urlopen(request, timeout=180) as response, temp.open("wb") as handle:
@@ -208,9 +232,13 @@ def download(asset, destination):
                         raise ValueError("Downloaded asset exceeds declared size")
                     digest.update(chunk)
                     handle.write(chunk)
-            if size != asset["size"] or digest.hexdigest() != asset["sha256"]:
+            if size != asset["size"]:
+                raise http.client.IncompleteRead(b"", asset["size"] - size)
+            if digest.hexdigest() != asset["sha256"]:
                 raise ValueError("Downloaded asset digest does not match GitHub release metadata")
             temp.replace(destination)
+        try:
+            retry_network(transfer)
         finally:
             temp.unlink(missing_ok=True)
     with destination.open("rb") as handle:
