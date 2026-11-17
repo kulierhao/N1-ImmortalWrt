@@ -79,17 +79,17 @@ else: sys.exit(1)
     restore=restore.replace('        cd /', '        cd "$LIVE"')
     restore=restore.replace('/tmp/upload/',str(base/'no-upload')+'/')
     restore=restore.replace('/mnt/',str(base/'no-mount')+'/')
-    for name in ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit']:
+    for name in ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','etc/n1-build/build-revision']:
         p=live/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('new system')
     with tarfile.open(backup/'config.tar.gz','w:gz') as archive:
-        for name in ['etc/config/network','etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','usr/bin/old']:
+        for name in ['etc/config/network','etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','etc/n1-build/build-revision','usr/bin/old']:
             data=b'old settings';member=tarfile.TarInfo('./'+name);member.size=len(data)
             archive.addfile(member,io.BytesIO(data))
     runner=header+'get_root_partition_name() { echo mmcblk2p2; };\n'+restore+'\nrestore'
     r=subprocess.run(['bash','-c',runner],env=settings,capture_output=True,text=True)
     assert r.returncode==0,r.stderr
     assert (live/'etc/config/network').read_text()=='old settings'
-    for name in ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit']:
+    for name in ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','etc/n1-build/build-revision']:
         assert (live/name).read_text()=='new system'
     assert not (live/'usr/bin/old').exists()
     (base/'reboot').unlink()

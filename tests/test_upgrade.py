@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory() as temporary:
         'etc/n1-build/identity.json': json.dumps(identity),
         'etc/n1-build/upgrade-abi': '1\n',
         'etc/n1-build/source-commit': COMMIT + '\n',
+        'etc/n1-build/build-revision': 'r11 · aaaaaaa\n',
         'etc/openwrt_release': "DISTRIB_RELEASE='25.12.2'\n",
         'etc/config/system': 'fixture\n',
         'etc/apk/world': 'base\n',
@@ -221,7 +222,9 @@ unmount_loop_auto
         'etc/config/homeproxy': 'custom DNS\n',
         'etc/config/extra-app': 'extra settings\n',
         'etc/extra-app.conf': 'registered settings\n',
-        'lib/apk/packages/extra.conffiles_static': '/etc/extra-app.conf hash\n',
+        'lib/apk/packages/extra.conffiles_static': '/etc/extra-app.conf hash\n/etc/n1-build/source-commit hash\n/etc/n1-build/build-revision hash\n',
+        'etc/n1-build/source-commit': 'b' * 40 + '\n',
+        'etc/n1-build/build-revision': 'r10 · bbbbbbb\n',
         'etc/apk/world': 'base\n',
         'etc/apk/keys/official.pem': 'old key',
         'etc/n1-build/apk-keys.sha256': hashlib.sha256(b'old key').hexdigest() + '  etc/apk/keys/official.pem\n',
@@ -311,6 +314,8 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         installed = stage / 'new-root'
         if mode in ['clean', 'keep', 'keep-package']:
             assert result.returncode == 0, result.stderr
+            assert (installed / 'etc/n1-build/source-commit').read_text() == COMMIT + '\n'
+            assert (installed / 'etc/n1-build/build-revision').read_text() == 'r11 · aaaaaaa\n'
             assert 'reboot' in calls
             assert (live_boot / 'boot.ini').read_text() == 'fixture'
             assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()

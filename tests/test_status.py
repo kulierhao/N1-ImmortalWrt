@@ -4,6 +4,7 @@
 """Check native row insertion and LuCI catalog interoperability fixtures."""
 import importlib.util
 import struct
+import subprocess
 import tempfile
 from unittest.mock import patch
 from pathlib import Path
@@ -50,4 +51,21 @@ with tempfile.TemporaryDirectory() as tmp:
     assert plural==1 and blob[start:start+length].decode()=='固件维护'
     assert "href: 'https://github.com/spadesv/N1-ImmortalWrt'" in result
     assert "rel: 'noopener noreferrer'" in result
+    javascript = """
+const assert = require('node:assert/strict');
+const _ = text => text;
+const E = (tag, attributes, children) => ({ tag, attributes, children });
+const boardinfo = { release: 'release', kernel: 'kernel' };
+const systeminfo = { localtime: 'time' }, cpuusage = { cpuusage: 'cpu' };
+""" + result + """
+assert.equal(fields[4], 'Firmware Maintainer');
+assert.equal(fields[5].tag, 'span');
+assert.deepEqual(fields[5].attributes, {});
+assert.equal(fields[5].children[0].tag, 'a');
+assert.equal(fields[5].children[0].children, 'SpadesV');
+assert.equal(fields[5].children[0].attributes.href, 'https://github.com/spadesv/N1-ImmortalWrt');
+assert.equal(fields[5].children[1], ' (r10.2 · 09ffd36)');
+assert.equal(fields[6], 'Local Time');
+"""
+    subprocess.run(['node', '-'], input=javascript, text=True, check=True)
 print('Native row placement and standard LuCI translation catalog checks passed.')

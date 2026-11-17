@@ -53,8 +53,8 @@
 > ⚠️ **警告**：安装将重新分区并**彻底清除 eMMC 中的原有系统、配置和数据**，请提前备份。
 
 1. **准备镜像**：下载固件及 `SHA256SUMS`，校验 `.img.gz` 文件。
-2. **U 盘引导**：使用 [Rufus](https://rufus.ie/zh/#download) 或 [balenaEtcher](https://etcher.balena.io/#download-etcher) 等工具将镜像写入 U 盘，从 U 盘启动 N1 并确认系统运行正常。
-3. **执行安装**：安装使用镜像中的出厂系统，默认保留现有底层引导。U 盘上的密码、软件和配置不会迁入 eMMC。通过 SSH 登录 N1，执行以下安装命令：
+2. **U 盘引导**：设备需已具备 U 盘启动条件。使用 [Rufus](https://rufus.ie/zh/#download) 或 [balenaEtcher](https://etcher.balena.io/#download-etcher) 等工具将镜像写入 U 盘，从 U 盘启动 N1 并确认系统运行正常。
+3. **执行安装**：安装使用镜像中的出厂系统，默认保留现有底层引导。U 盘上修改的密码、配置及后装软件不会迁入 eMMC。通过 SSH 登录 N1，执行以下安装命令：
    
    ```bash
    ssh root@192.168.2.2
@@ -62,9 +62,9 @@
    ```
 
 4. **确认写入**：核对终端提示信息，手动输入 `yes`（直接回车将取消安装），等待写入完毕。
-5. **切换引导**：执行 `poweroff` 正常关机，断电后移除 U 盘，重新上电启动。
+5. **切换引导**：执行 `poweroff` 关机，等待系统停止后断电，移除 U 盘，再重新上电启动。
 
-*注：引导分区 `EMMC_BOOT` 采用 FAT32，系统分区 `EMMC_ROOTFS1`、`EMMC_ROOTFS2` 及数据分区 `EMMC_SHARED` 均采用 Btrfs 文件系统。*
+*无需选择机型和文件系统：引导分区 `EMMC_BOOT` 采用 FAT32，系统分区 `EMMC_ROOTFS1`、`EMMC_ROOTFS2` 及数据分区 `EMMC_SHARED` 均采用 Btrfs 文件系统。*
 
 <br>
 
