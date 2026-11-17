@@ -61,4 +61,5 @@ jobs:
           python3 tests/test_backup.py
           python3 tests/test_upstream_resolver.py
           python3 tests/test_carbon_update.py
+          python3 tests/test_build_workflow.py
           node tests/test_upgrade_view.js

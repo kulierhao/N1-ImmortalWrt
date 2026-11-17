@@ -44,5 +44,6 @@ image_bytes=$(stat -c %s "${images[0]}")
 }
 name="immortalwrt-${FIRMWARE_VERSION}-n1-${KERNEL_RELEASE}.img.gz"
 gzip -c "${images[0]}" > "$project/dist/release/$name"
-sudo bash "$project/scripts/verify-image.sh" "$project/dist/release/$name"
+sudo env N1_SYSTEM="$N1_SYSTEM" N1_RESOLVED_ENV="$N1_RESOLVED_ENV" \
+    bash "$project/scripts/verify-image.sh" "$project/dist/release/$name"
 (cd "$project/dist/release"; sha256sum -- *.img.gz > SHA256SUMS)

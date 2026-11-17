@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+"""Exercise the workflow's release shell and privileged build handoff offline."""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import yaml
+
+project = Path(__file__).resolve().parents[1]
+workflow = yaml.load((project / '.github/workflows/build.yml').read_text(), Loader=yaml.BaseLoader)
+release_script = next(step['run'] for step in workflow['jobs']['release']['steps']
+                      if step['name'] == '发布正式固件')
+tag = 'immortalwrt-25.12.2-20261117'
+commit = 'a' * 40
+artifact = 'n1-firmware-123-1'
+marker = '<!-- n1-build: ' + artifact + ' -->'
+
+mock_gh = '''#!/usr/bin/env python3
+import json, os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+base = Path(os.environ['RELEASE_FIXTURE'])
+config = json.loads((base / 'scenario.json').read_text())
+with (base / 'calls.jsonl').open('a') as calls:
+    calls.write(json.dumps(args) + '\\n')
+if args[0] == 'api':
+    if config.get('api_error'):
+        print('HTTP ' + str(config['api_error']), file=sys.stderr)
+        sys.exit(1)
+    path = args[1]
+    if '/releases/tags/' in path:
+        value = config.get('releases', {}).get(path.split('/releases/tags/')[1])
+        if value is not None:
+            print(json.dumps(value))
+            sys.exit(0)
+    elif '/git/ref/tags/' in path and path.split('/git/ref/tags/')[1] in config.get('tags', []):
+        print('{}')
+        sys.exit(0)
+    print('HTTP 404', file=sys.stderr)
+    sys.exit(1)
+if args[:2] == ['release', config.get('fail_operation')]:
+    sys.exit(1)
+if args[:2] == ['release', 'download']:
+    target = Path(args[args.index('--dir') + 1])
+    shutil.copytree(base / 'firmware/release', target)
+    if config.get('corrupt_download'):
+        (target / 'fixture.img.gz').write_text('corrupt')
+elif args[0] != 'release' or args[1] not in ('create', 'edit', 'upload'):
+    sys.exit(99)
+'''
+
+
+def release(draft, body=marker, source=commit):
+    return {'draft': draft, 'body': body, 'target_commitish': source}
+
+
+def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        files = base / 'firmware/release'
+        files.mkdir(parents=True)
+        (files / 'fixture.img.gz').write_bytes(b'checked firmware fixture')
+        digest = hashlib.sha256((files / 'fixture.img.gz').read_bytes()).hexdigest()
+        (files / 'SHA256SUMS').write_text(digest + '  fixture.img.gz\n')
+        (base / 'firmware/build.env').write_text(
+            'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE=6.12.117-flippy-95+o\nCARBON_PACKAGE_VERSION=1.1.6-r1\n')
+        (base / 'firmware/resolved-package-versions.txt').write_text(
+            'luci-app-homeproxy=1.0\nsing-box=1.0\n')
+        (base / 'scenario.json').write_text(json.dumps(config))
+        tools = base / 'bin'
+        tools.mkdir()
+        gh = tools / 'gh'
+        gh.write_text(mock_gh)
+        gh.chmod(0o755)
+        env = {**os.environ, 'PATH': str(tools) + ':' + os.environ['PATH'],
+               'RELEASE_FIXTURE': str(base), 'GH_REPO': 'spadesv/N1-ImmortalWrt',
+               'GITHUB_SHA': commit, 'GITHUB_RUN_ID': '123', 'GITHUB_RUN_NUMBER': '11',
+               'GITHUB_RUN_ATTEMPT': str(run_attempt),
+               'FIRMWARE_ARTIFACT': f'n1-firmware-123-{build_attempt}', 'RELEASE_TAG': tag}
+        result = subprocess.run(['bash', '-euo', 'pipefail', '-c', release_script],
+                                cwd=base, env=env, capture_output=True, text=True)
+        calls = [json.loads(line) for line in (base / 'calls.jsonl').read_text().splitlines()]
+        mutations = [call for call in calls if call[0] == 'release' and call[1] != 'download']
+        if selected is None:
+            assert result.returncode != 0, config
+            assert not any('--draft=false' in call for call in mutations), calls
+            return
+        assert result.returncode == 0, result.stderr
+        assert all(call[2] == selected for call in calls if call[0] == 'release'), calls
+        operations = [call[1] for call in mutations]
+        if state == 'published':
+            assert not mutations, calls
+        else:
+            assert ('create' in operations) == (state == 'create'), calls
+            assert operations[-2:] == ['upload', 'edit'], calls
+        assert any(call[:2] == ['release', 'download'] for call in calls)
+        assert f'<!-- n1-build: n1-firmware-123-{build_attempt} -->' in (base / 'release-notes.md').read_text()
+
+
+run_case({}, tag)
+other = release(False, body='previous firmware', source='b' * 40)
+run_case({'releases': {tag: other}}, tag + '-r11')
+run_case({'releases': {tag: release(True, body='unrelated draft')}}, tag + '-r11')
+run_case({'tags': [tag]}, tag + '-r11')
+run_case({'releases': {tag: release(True)}}, tag, state='resume')
+run_case({'releases': {tag: release(False)}}, tag, state='published')
+run_case({'releases': {tag: other, tag + '-r11': release(True)}}, tag + '-r11', state='resume')
+run_case({'releases': {tag: other}}, tag + '-r11', run_attempt=2)
+run_case({'releases': {tag: other}}, tag + '-r11.2', build_attempt=2, run_attempt=2)
+run_case({'releases': {tag: other, tag + '-r11': other}}, None)
+run_case({'api_error': 403}, None)
+run_case({'api_error': 503}, None)
+run_case({'fail_operation': 'upload'}, None)
+run_case({'corrupt_download': True}, None)
+
+# sudo normally drops caller environment variables. Exercise the exact final
+# verification command with a clean environment and a newer resolved lock.
+package = (project / 'scripts/package-n1.sh').read_text().replace('\\\n', '')
+handoff = next(line for line in package.splitlines() if 'verify-image.sh' in line)
+with tempfile.TemporaryDirectory() as tmp:
+    base = Path(tmp)
+    fixture = base / 'project'
+    (fixture / 'scripts').mkdir(parents=True)
+    shutil.copytree(project / 'config', fixture / 'config')
+    shutil.copy2(project / 'scripts/lib.sh', fixture / 'scripts/lib.sh')
+    (fixture / 'scripts/verify-image.sh').write_text('''#!/bin/bash
+set -eu
+source "$(dirname "$0")/lib.sh"
+printf '%s %s %s\\n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE" "$PACKIT_COMMIT"
+''')
+    resolved = base / 'resolved.env'
+    resolved.write_text('FIRMWARE_VERSION=25.12.3\nKERNEL_RELEASE=6.12.118-flippy-95+o\nPACKIT_COMMIT=' + 'b' * 40 + '\n')
+    tools = base / 'bin'
+    tools.mkdir()
+    sudo = tools / 'sudo'
+    sudo.write_text('#!/bin/sh\nexec env -i PATH="$PATH" "$@"\n')
+    sudo.chmod(0o755)
+    env = {**os.environ, 'PATH': str(tools) + ':' + os.environ['PATH'],
+           'project': str(fixture), 'N1_SYSTEM': 'immortalwrt',
+           'N1_RESOLVED_ENV': str(resolved), 'name': 'fixture.img.gz'}
+    result = subprocess.run(['bash', '-euc', handoff], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == '25.12.3 6.12.118-flippy-95+o ' + 'b' * 40
+
+print('Same-day releases, artifact retries and sudo build-lock handoff passed.')
