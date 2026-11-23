@@ -124,6 +124,21 @@ for name in ['S18n1-hardware', 'K89n1-hardware']:
     f.unlink(missing_ok=True)
     f.symlink_to('../init.d/n1-hardware')
 
+# r11/r12 restore service states in a chroot with /var pointing to an empty
+# /tmp. Initialize the lock directory only for offline enable/disable.
+rc_common = root / 'etc/rc.common'
+rc_text = rc_common.read_text()
+action_line = 'action=${2:-help}\nshift 2\n'
+assert rc_text.count(action_line) == 1, 'Unknown rc.common action dispatch'
+rc_common.write_text(rc_text.replace(action_line, action_line + '''
+if [ "${IPKG_INSTROOT:-}" = / ]; then
+	case "$action" in
+		enable|disable) mkdir -p /var/lock || exit 1 ;;
+	esac
+fi
+''', 1))
+subprocess.run(['sh', '-n', str(rc_common)], check=True)
+
 # Use the project's configuration list rather than upstream multi-app defaults.
 copy(project / 'files/common/etc/amlogic_backup_list.conf',
      root / 'etc/amlogic_backup_list.conf')

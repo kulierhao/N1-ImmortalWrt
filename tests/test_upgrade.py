@@ -30,6 +30,8 @@ def archive(path, files):
             data = content.encode()
             info = tarfile.TarInfo(name)
             info.size = len(data)
+            if name.startswith('etc/init.d/'):
+                info.mode = 0o755
             stream.addfile(info, io.BytesIO(data))
 
 
@@ -53,12 +55,14 @@ with tempfile.TemporaryDirectory() as temporary:
         'etc/n1-build/build-revision': 'r11 · aaaaaaa\n',
         'etc/openwrt_release': "DISTRIB_RELEASE='25.12.2'\n",
         'etc/config/system': 'fixture\n',
+        'etc/init.d/cron': '#!/bin/sh\nUSE_PROCD=1\n',
         'etc/apk/world': 'base\n',
         'etc/apk/keys/official.pem': 'new key',
         'etc/shadow': 'root::0:0:99999:7:::\nsing-box:!:1:0:99999:7:::\n',
     }
     for name, content in rootfiles.items():
         write(image_root / name, content)
+    (image_root / 'etc/init.d/cron').chmod(0o755)
     bootfiles = {f'./{name}': 'fixture' for name in [
         'zImage', 'uInitrd', 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb',
         'boot-emmc.ini', 'boot-emmc.cmd', 'boot-emmc.scr',
@@ -256,9 +260,13 @@ unmount_loop_auto
         'etc/homeproxy/resources/direct_list.txt': 'custom rule\n',
         'etc/shadow': 'root:custom-password:1:0:99999:7:::\n',
         'etc/init.d/old-init': 'must not migrate',
+        'etc/init.d/cron': '#!/bin/sh\nUSE_PROCD=1\n',
         'usr/bin/old-program': 'must not migrate',
     }.items():
         write(oldroot / name, content)
+    (oldroot / 'etc/init.d/cron').chmod(0o755)
+    (oldroot / 'etc/rc.d').mkdir()
+    (oldroot / 'etc/rc.d/S50cron').symlink_to('../init.d/cron')
     for mode in ['clean', 'keep', 'keep-package', 'keep-feed-conflict', 'package-failure', 'owner-failure',
                  'root-failure', 'fs-failure', 'boot-failure', 'delete-failure']:
         shutil.rmtree(live_boot, ignore_errors=True)
@@ -293,6 +301,11 @@ btrfs() {
     else return 90; fi
 }
 fixture_reboot() { echo reboot >>"$stage/calls"; }
+chroot() {
+    [[ "$IPKG_INSTROOT" == / && "$4" == /etc/init.d/cron && "$5" == enable ]] || return 90
+    : >"$1/var/lock/procd_cron.lock" || return 1
+    echo 'cron enable' >>"$stage/calls"
+}
 tar() {
     if [[ "$mode" == root-failure && "$1" == -xzpf && "$2" == "$payload/rootfs.tar.gz" ]]; then return 17; fi
     command tar "$@"
@@ -342,6 +355,8 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             assert (live_boot / 'boot.ini').read_text() == 'fixture'
             assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
             if mode.startswith('keep'):
+                assert 'cron enable' in calls
+                assert (installed / 'tmp/lock/procd_cron.lock').is_file()
                 assert (installed / 'etc/config/network').read_text() == 'custom network\n'
                 assert not (installed / preset_path).exists(), 'Preserved LAN settings must not be reset at first boot'
                 assert (installed / 'etc/config/extra-app').read_text() == 'extra settings\n'
@@ -358,6 +373,7 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
                     assert (installed / 'usr/bin/extra-app').read_text() == 'restored\n'
                     assert 'attributes' in calls
             else:
+                assert 'cron enable' not in calls
                 assert 'root::' in (installed / 'etc/shadow').read_text()
                 assert (installed / preset_path).is_file(), 'Clean upgrades run the new first-boot preset'
         else:
@@ -427,18 +443,27 @@ exit 0
     layout_helper = work / 'layout-helper'
     layout_helper.write_text(layout_source)
 
-    def layout(root='/dev/mmcblk2p2', boot='/dev/mmcblk2p1'):
+    def layout(root='/dev/mmcblk2p2', boot='/dev/mmcblk2p1', action='prepare', fstype='btrfs'):
         write(fixture / 'proc/mounts',
               f'{root} / btrfs rw 0 0\n{boot} /boot vfat rw 0 0\n'
               f'/dev/mmcblk2p4 {fixture}/mnt/mmcblk2p4 btrfs rw 0 0\n')
         return subprocess.run(['bash', '-c', '''source "$1"
 id() { echo 0; }
-lsblk() { if [[ "$*" == *LABEL* ]]; then echo EMMC_BOOT; else echo btrfs; fi; }
-layout
-''', 'test', str(layout_helper)], capture_output=True, text=True)
+fstype=$3
+lsblk() {
+    case "$*" in
+        *LABEL*) echo EMMC_BOOT ;;
+        */dev/mmcblk2p3) printf '%s\n' "$fstype" ;;
+        *) echo btrfs ;;
+    esac
+}
+layout "$2"
+''', 'test', str(layout_helper), action, fstype], capture_output=True, text=True)
 
     result = layout()
     assert result.returncode == 0, result.stderr
+    assert layout(action='status', fstype='').returncode == 0
+    assert layout(fstype='').returncode != 0
     assert layout('/dev/sda2').returncode != 0
     assert layout(boot='/dev/mmcblk1p1').returncode != 0
     write(fixture / 'sys/class/block/mmcblk2p3/start', '2000000')

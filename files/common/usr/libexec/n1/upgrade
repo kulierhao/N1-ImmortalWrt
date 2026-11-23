@@ -34,7 +34,10 @@ layout() {
         [[ $begin -ge $previous && $count -gt 0 && $((begin+count)) -le $limit ]] || die '分区范围异常，不能升级'
         previous=$((begin+count))
     done
-    [[ -b "$target" && $(lsblk -dn -o FSTYPE "$target") == btrfs ]] || die '备用根分区不受支持'
+    # Status remains readable while the worker reformats the inactive slot.
+    if [[ "${1:-}" != status ]]; then
+        [[ -b "$target" && $(lsblk -dn -o FSTYPE "$target") == btrfs ]] || die '备用根分区不受支持'
+    fi
     lock=/var/lock/n1-upgrade
     mkdir -p /var/lock
     stage=$shared/.n1-upgrade
@@ -306,7 +309,7 @@ install() {
         tar -xzpf "$payload/rootfs.tar.gz" -C "$mp"
     fi
     (cd "$mp"; sha256sum -c "$payload/system-files.sha256" >&2)
-    mkdir -p "$mp"/{.snapshots,.reserved,boot,dev,mnt,overlay,proc,rom,run,sys,tmp}
+    mkdir -p "$mp"/{.snapshots,.reserved,boot,dev,mnt,overlay,proc,rom,run,sys,tmp/lock}
     chmod 1777 "$mp/tmp"
     ln -s lib "$mp/lib64"; ln -s tmp "$mp/var"
     [[ -z "$prepared_root" ]] || (cd "$mp"; setfattr --restore="$stage/package-xattrs")
@@ -427,7 +430,7 @@ finish() {
 
 main() {
     local action=${1:-} keep=${2:-} expected=${3:-}
-    layout
+    layout "$action"
     case "$action" in
         prepare)
             [[ ! -d "$lock" ]] || die '已有升级任务，请等待或检查日志'

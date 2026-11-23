@@ -42,6 +42,12 @@ for mode in (0, 1):
         write(root / 'etc/shadow', b'root::0:0:99999:7:::\n')
         write(root / 'etc/first_run.sh', b'#!/bin/sh\nexit 0\n')
         write(root / 'etc/init.d/n1-hardware', b'#!/bin/sh\nexit 0\n')
+        stock_rc = '''#!/bin/sh
+action=${2:-help}
+shift 2
+case "$action" in enable|disable) : > /var/lock/procd_cron.lock ;; esac
+'''
+        write(root / 'etc/rc.common', stock_rc.encode())
         for name in ['etc/rc.local', 'etc/rc.local.orig']:
             write(root / name, b'#!/bin/sh\nexit 0\n')
         names = ['etc/banner', 'etc/profile', 'etc/passwd', 'usr/libexec/login.sh',
@@ -77,6 +83,26 @@ for mode in (0, 1):
         for name in ['S18n1-hardware', 'K89n1-hardware']:
             link = root / 'etc/rc.d' / name
             assert link.is_symlink() and link.resolve() == root / 'etc/init.d/n1-hardware'
+
+        # Emulate the old upgrader's chroot with /var -> /tmp and no lock dir.
+        legacy_root = base / 'legacy-root'
+        (legacy_root / 'tmp').mkdir(parents=True)
+        (legacy_root / 'var').symlink_to('tmp')
+        lockdir = legacy_root / 'var/lock'
+        patched_rc = (root / 'etc/rc.common').read_text()
+        for action in ('enable', 'disable'):
+            args = ['sh', '-c', stock_rc.replace('/var/lock', str(lockdir)),
+                    'offline-rc', '/etc/init.d/cron', action]
+            env = {**os.environ, 'IPKG_INSTROOT': '/'}
+            assert subprocess.run(args, env=env, capture_output=True).returncode != 0
+            args[2] = patched_rc.replace('/var/lock', str(lockdir))
+            subprocess.run(args, env=env, capture_output=True, check=True)
+            assert (lockdir / 'procd_cron.lock').is_file()
+            shutil.rmtree(lockdir)
+        args[-1] = 'start'
+        subprocess.run(args, env={**os.environ, 'IPKG_INSTROOT': ''}, check=True)
+        assert not lockdir.exists()
+
         assert f"K510='{mode}'" in (root / 'etc/flippy-openwrt-release').read_text()
         assert sorted(str(p.relative_to(boot / 'dtb')) for p in (boot / 'dtb').rglob('*')) == [
             'amlogic', 'amlogic/meson-gxl-s905d-phicomm-n1.dtb']
