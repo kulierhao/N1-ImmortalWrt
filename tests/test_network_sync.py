@@ -37,12 +37,24 @@ else: sys.exit(2)
 if value: print(name+'='+shlex.quote(value))
 ''')
     tool('uci', '''#!/usr/bin/env python3
-import json, os, sys
+import json, os, shlex, sys
 from pathlib import Path
 p=Path(os.environ['TEST_STATE']); state=json.loads(p.read_text())
 a=[x for x in sys.argv[1:] if x!='-q']; op=a[0]
-if op=='show': print(json.dumps(state,sort_keys=True)); sys.exit(0)
+if op=='show':
+    for name, value in sorted(state.items()):
+        if name == a[1] or name.startswith(a[1]+'.'):
+            print(name+'='+str(value))
+    sys.exit(0)
 if op=='commit': sys.exit(0)
+if op=='batch':
+    for line in sys.stdin:
+        action, assignment = shlex.split(line)
+        assert action == 'set'
+        key, value = assignment.split('=', 1)
+        state[key] = value
+    p.write_text(json.dumps(state))
+    sys.exit(0)
 key,_,value=a[1].partition('=')
 if op=='get':
     if key not in state: sys.exit(1)
@@ -63,13 +75,34 @@ p.write_text(json.dumps(state))
     script=script.replace('. /lib/functions/network.sh', '. "'+str(library)+'"')
     script=script.replace('/etc/init.d/firewall reload',str(reload))
     runner=tool('runner',script)
-    state=base/'state'; state.write_text('{}'); reloads=base/'reloads'
+    state=base/'state'; state.write_text('{"firewall.lan":"zone","firewall.lan.name":"lan"}'); reloads=base/'reloads'
     env={**os.environ,'PATH':str(base)+':'+os.environ['PATH'],'TEST_STATE':str(state),'TEST_RELOAD':str(reloads)}
-    for addresses in ['192.168.2.2/24','192.168.10.2/24','10.20.3.2/23','172.16.1.2/24 10.0.0.2/24']:
+    build_env = base/'build.env'
+    build_env.write_text((project/'config/common.env').read_text() + 'PROXY_SERVICE=homeproxy\nPROXY_LABEL=HomeProxy\n')
+    noop = tool('noop', '#!/bin/sh\nexit 0\n')
+    preset = (project/'files/common/etc/uci-defaults/zz-spadesv-n1').read_text()
+    for original, replacement in {
+        '/etc/n1-build/build.env': build_env, '/etc/sysctl.d/100-n1-lan.conf': base/'sysctl.conf',
+        '/usr/libexec/n1/proxy-preset.sh': noop, '/etc/init.d/system': noop,
+        '/etc/init.d/"$PROXY_SERVICE"': noop, '/etc/init.d/n1-hardware': noop,
+        '/etc/init.d/sing-box': base/'no-sing-box',
+    }.items():
+        preset = preset.replace(original, str(replacement))
+    tool('logger', '#!/bin/sh\nexit 0\n')
+    subprocess.run(['sh', str(tool('first-boot', preset))], env=env, check=True)
+    assert json.loads(state.read_text())['network.lan.ipaddr'] == '192.168.2.253'
+    assert json.loads(state.read_text())['network.lan.gateway'] == '192.168.2.1'
+    hotplug = (project/'files/common/etc/hotplug.d/iface/95-n1-network').read_text()
+    hotplug = tool('lan-hotplug', hotplug.replace('/usr/libexec/n1/network-sync.sh', str(runner)))
+    for addresses in ['192.168.2.253/24','192.168.10.2/24','10.20.3.2/23','172.16.1.2/24 10.0.0.2/24']:
+        subprocess.run(['uci', 'set', 'network.lan.ipaddr='+addresses], env=env, check=True)
+        subprocess.run(['uci', 'commit', 'network'], env=env, check=True)
         previous=reloads.read_text() if reloads.exists() else ''
-        subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
+        subprocess.run(['sh',str(hotplug)],env={**env,'INTERFACE':'lan','ACTION':'ifupdate',
+                                               'TEST_SUBNETS':addresses},check=True)
         assert reloads.read_text()==previous+'reload\n', 'LAN address changes require a firewall reload'
         data=json.loads(state.read_text())
+        assert data['network.lan.ipaddr']==addresses, 'LAN hotplug must preserve the manually saved address'
         assert data['firewall.n1_bypass_snat.src_ip']=='lan'
         assert data['firewall.n1_bypass_snat.dest_ip']=='!lan'
         before=reloads.read_text()
@@ -88,4 +121,4 @@ p.write_text(json.dumps(state))
     failed=subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':'192.168.50.2/24'},capture_output=True)
     assert failed.returncode!=0
     assert (base/'locks/n1-network.subnets').read_text()==saved
-print('LAN subnet changes, multiple addresses, no-op and interface-down checks passed.')
+print('First-boot LAN default, later address edits, routing changes and interface-down checks passed.')

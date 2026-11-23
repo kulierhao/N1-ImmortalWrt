@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import sys
+from ipaddress import IPv4Address
 from pathlib import Path
 
 root = Path(sys.argv[1]).absolute()
@@ -19,6 +20,7 @@ for line in (root / 'etc/n1-build/build.env').read_text().splitlines():
         settings[key] = shlex.split(value)[0] if value else ''
 assert settings['N1_SYSTEM'] == 'immortalwrt'
 assert settings['DISTRIBUTION'] == 'ImmortalWrt'
+IPv4Address(settings['N1_DEFAULT_LAN_IP'])
 release = {}
 for line in (root / 'etc/openwrt_release').read_text().splitlines():
     if line.startswith(('DISTRIB_ID=', 'DISTRIB_RELEASE=')):

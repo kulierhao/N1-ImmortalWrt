@@ -34,7 +34,10 @@ case "$1" in
         "$0" check >/dev/null
         mkdir -p -m 700 /tmp/upload
         cp "$incoming" /tmp/upload/openwrt_config.tar.gz
-        N1_BACKUP_NO_REBOOT=1 /usr/sbin/openwrt-backup -r
+        N1_BACKUP_NO_REBOOT=1 /usr/sbin/openwrt-backup -r >&2
+        if [ "$(uci -q get network.lan.proto)" = static ]; then
+            uci -q get network.lan.ipaddr || true
+        fi
         (sleep 3; reboot) >/dev/null 2>&1 &
         ;;
     *)

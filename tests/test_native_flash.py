@@ -107,18 +107,20 @@ assert ordered['admin/system/flash'] == {'order': 70}
 
 runtime = r'''
 const assert = require('node:assert/strict');
-const source = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-async function test(code, reject) {
+const { flash, upgrade } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+const n1Upgrade = new Function('baseclass', upgrade)({ extend: x => x });
+async function test(code, reject, restored = '', expectedHosts = []) {
     const notifications = [];
-    let reconnects = 0, hidden = 0, submitted = 0;
+    const reconnects = [];
+    let hidden = 0, submitted = 0;
     const api = { exec: async () => {
         if (reject) throw new Error('RPC failure');
-        return { code, stdout: '', stderr: code ? 'restore failed' : '' };
+        return { code, stdout: restored, stderr: code ? 'restore failed' : '' };
     }};
     const ui = {
         showModal() {}, hideModal() { hidden++; },
         addNotification(...args) { notifications.push(args); },
-        awaitReconnect() { reconnects++; },
+        awaitReconnect(...hosts) { reconnects.push(hosts); },
         createHandlerFn(context, method) {
             assert(context && typeof context[method] === 'function');
             return context[method].bind(context);
@@ -135,15 +137,15 @@ async function test(code, reject) {
         section() { const s = new Section(); this.sections.push(s); return s; }
         render() { return Promise.all(this.sections.map(s => s.render())); }
     }
-    const view = new Function('view', 'fs', 'ui', 'E', '_', 'rpc', 'window', 'L', 'form', 'n1Upgrade', source)(
+    const view = new Function('view', 'fs', 'ui', 'E', '_', 'rpc', 'window', 'L', 'form', 'n1Upgrade', flash)(
         { extend: x => x }, api, ui, E, x => x,
-        { getSessionID: () => 'session' }, { location: { host: '192.168.2.2' } },
+        { getSessionID: () => 'session' }, { location: { host: '192.168.2.253' } },
         { env: { cgi_base: '/cgi-bin' }, hasViewPermission: () => true,
           bind: (fn, ctx, ...args) => fn.bind(ctx, ...args) },
-        { JSONMap, NamedSection: Section }, { handleUpload() {} });
+        { JSONMap, NamedSection: Section }, n1Upgrade);
     await view.render();
     await view.handleRestoreConfirm({});
-    assert.equal(reconnects, code === 0 && !reject ? 1 : 0);
+    assert.deepEqual(reconnects, code === 0 && !reject ? [expectedHosts] : []);
     assert.equal(notifications.length, code === 0 && !reject ? 0 : 1);
     assert.equal(hidden, notifications.length);
     if (code || reject) return;
@@ -158,12 +160,16 @@ async function test(code, reject) {
     assert.equal(notifications.length, 0);
 }
 (async () => {
-    await test(0, false); await test(1, false); await test(0, true);
+    await test(0, false, '192.168.4.25/24 10.1.2.3 999.0.0.1\n', ['192.168.4.25', '10.1.2.3']);
+    await test(0, false);
+    await test(1, false);
+    await test(0, true);
 })().catch(e => { console.error(e); process.exit(1); });
 '''
+upgrade = (project / 'files/common/www/luci-static/resources/n1/upgrade.js').read_text()
 compact = re.sub(r'\s*([=(){},:;\[\]])\s*', r'\1', source).strip()
 for variant in (patched, module.integrate_view(compact)):
-    result = subprocess.run(['node', '-e', runtime], input=json.dumps(variant),
+    result = subprocess.run(['node', '-e', runtime], input=json.dumps({'flash': variant, 'upgrade': upgrade}),
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 if len(sys.argv) == 3:
@@ -171,7 +177,7 @@ if len(sys.argv) == 3:
     actual = module.integrate_view(Path(sys.argv[1]).read_text())
     actual_acl = module.integrate_acl(json.loads(Path(sys.argv[2]).read_text()))
     assert actual_acl['luci-mod-system-flash']['write']['file'] == acl['write']['file']
-    result = subprocess.run(['node', '-e', runtime], input=json.dumps(actual),
+    result = subprocess.run(['node', '-e', runtime], input=json.dumps({'flash': actual, 'upgrade': upgrade}),
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 print("Stock LuCI form preserved, single N1 backend routing and ACL isolation passed.")

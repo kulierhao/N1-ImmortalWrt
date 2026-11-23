@@ -139,6 +139,28 @@ umount() { [[ "$1" == "$stage/"* ]]; }
     reset()
     result = run('inspect "$3"; close_image', checksum(upload))
     assert result.returncode == 0, result.stderr
+    preset_path = 'etc/uci-defaults/zz-spadesv-n1'
+    build_env_path = 'etc/n1-build/build.env'
+    rootfiles[build_env_path] = (PROJECT / 'config/common.env').read_text()
+    rootfiles[preset_path] = (PROJECT / 'files/common' / preset_path).read_text()
+    check_worker = '''
+layout() { lock=$stage/lock; mkdir "$lock"; }
+prepare_software() { package_count=0; }
+preserve() { :; }
+'''
+    for mode, address in [('clean', '192.168.2.253'), ('keep', '')]:
+        reset()
+        result = run(check_worker + f'main check-worker {mode}')
+        assert result.returncode == 0, result.stderr
+        assert (stage / 'info').read_text().splitlines()[4] == address
+    rootfiles[build_env_path] = 'FIRMWARE_VERSION=25.12.2\n'
+    rootfiles[preset_path] = "set network.lan.ipaddr='192.168.2.2'\n"
+    reset()
+    result = run(check_worker + 'main check-worker clean')
+    assert result.returncode == 0, result.stderr
+    assert (stage / 'info').read_text().splitlines()[4] == '192.168.2.2'
+    rootfiles[build_env_path] = (PROJECT / 'config/common.env').read_text()
+    rootfiles[preset_path] = (PROJECT / 'files/common' / preset_path).read_text()
     # Stable 25.12.2 -> 25.12.3 is accepted when the N1 config ABI remains
     # compatible; downgrades and unvalidated major/minor branches are blocked.
     for future, allowed in [('25.12.3', True), ('25.12.1', False),
@@ -321,6 +343,7 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
             if mode.startswith('keep'):
                 assert (installed / 'etc/config/network').read_text() == 'custom network\n'
+                assert not (installed / preset_path).exists(), 'Preserved LAN settings must not be reset at first boot'
                 assert (installed / 'etc/config/extra-app').read_text() == 'extra settings\n'
                 assert (installed / 'etc/extra-app.conf').read_text() == 'registered settings\n'
                 assert (installed / 'etc/homeproxy/resources/direct_list.txt').read_text() == 'custom rule\n'
@@ -336,6 +359,7 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
                     assert 'attributes' in calls
             else:
                 assert 'root::' in (installed / 'etc/shadow').read_text()
+                assert (installed / preset_path).is_file(), 'Clean upgrades run the new first-boot preset'
         else:
             assert result.returncode != 0, mode
             assert 'reboot' not in calls

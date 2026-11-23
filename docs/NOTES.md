@@ -24,7 +24,7 @@ LuCI 温度和频率使用原生 rpcd、autocore 和 sysfs。SSH 不加入额外
 
 ## 网络
 
-单网口 br-lan，静态地址 `192.168.2.2/24`，网关与 DNS 为 `192.168.2.1`。关闭 DHCP、IPv6 通告和 ICMP 重定向。
+单网口 br-lan，默认静态地址 `192.168.2.253/24`，网关与 DNS 为 `192.168.2.1`。首次启动应用默认设置，后续可通过 LuCI 修改 LAN 地址。关闭 DHCP、IPv6 通告和 ICMP 重定向。
 
 IPv4 转发开启；仅对本地网段发往非本地网段的流量进行 MASQUERADE。软件流量卸载开启，硬件卸载和 FullCone 关闭。IRQ 和队列分配使用 Flippy 的 balethirq。
 

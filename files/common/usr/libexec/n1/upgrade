@@ -447,7 +447,16 @@ main() {
             inspect
             prepare_software "$keep"
             [[ "$keep" != keep ]] || preserve
-            printf '%s\n' "$version" "$commit" "$digest" "$package_count" >"$stage/info"
+            local default_ip=''
+            if [[ "$keep" == clean ]]; then
+                # Older images declared this address directly in their preset.
+                default_ip=$(tar -xOzf "$payload/rootfs.tar.gz" \
+                    etc/n1-build/build.env etc/uci-defaults/zz-spadesv-n1 2>/dev/null |
+                    sed -nE -e 's/^N1_DEFAULT_LAN_IP=([0-9.]+)$/\1/p' \
+                        -e "s/^set network\.lan\.ipaddr='([0-9.]+)'$/\1/p" |
+                    awk 'NR == 1' || true)
+            fi
+            printf '%s\n' "$version" "$commit" "$digest" "$package_count" "$default_ip" >"$stage/info"
             printf '%s\n' "$keep" >"$stage/check-mode"
             close_image || die '镜像设备卸载失败'
             echo checked >"$stage/state"

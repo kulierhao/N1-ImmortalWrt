@@ -33,13 +33,15 @@ root="$temp/root"
 (cd "$temp/boot"; sha256sum -c "$root/.factory/boot-files.sha256")
 tar -tzf "$root/.factory/rootfs.tar.gz" >/dev/null
 tar -tzf "$root/.factory/boot.tar.gz" >/dev/null
-python3 - "$root/.factory/rootfs.tar.gz" "$root/.factory/boot.tar.gz" "$temp/boot" <<'PYFACTORY'
+python3 - "$root/.factory/rootfs.tar.gz" "$root/.factory/boot.tar.gz" "$temp/boot" "$root" <<'PYFACTORY'
 import sys,tarfile
 from pathlib import Path
 with tarfile.open(sys.argv[1]) as archive:
     names=set(archive.getnames())
     assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
     assert archive.extractfile('etc/shadow').read().splitlines()[0].split(b':')[1] == b''
+    for name in ('etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1'):
+        assert archive.extractfile(name).read() == (Path(sys.argv[4]) / name).read_bytes(), name
     assert not any(n.startswith(('root/.ssh','root/.ash_history','etc/dropbear/dropbear_','etc/ssh/ssh_host_')) for n in names)
     wrong = [(m.name, m.uid, m.gid) for m in archive if m.uid != 0 or m.gid != 0]
     assert not wrong, 'Unexpected factory file owners: ' + repr(wrong[:10])
@@ -81,6 +83,7 @@ if grep -q '^CONFIG_BTRFS_FS=m$' "$temp/boot/config-$KERNEL_RELEASE"; then
     [[ -n "$found" ]]
 fi
 cmp "$project/files/common/etc/uci-defaults/zz-spadesv-n1" "$root/etc/uci-defaults/zz-spadesv-n1"
+grep -Fxq "N1_DEFAULT_LAN_IP=$N1_DEFAULT_LAN_IP" "$root/etc/n1-build/build.env"
 cmp "$project/files/common/etc/sysctl.d/99-n1-bypass.conf" "$root/etc/sysctl.d/99-n1-bypass.conf"
 cmp "$project/files/$N1_SYSTEM/usr/libexec/n1/proxy-preset.sh" "$root/usr/libexec/n1/proxy-preset.sh"
 python3 "$project/scripts/check-rootfs.py" "$root" "$temp/rootfs-audit.json"

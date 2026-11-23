@@ -79,7 +79,7 @@ def integrate_view(source):
 \t\treturn fs.exec('/usr/libexec/n1/backup', [ 'restore' ]).then(function(res) {
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || res.stdout || _('Restore failed'));
-\t\t\tui.awaitReconnect(window.location.host, '192.168.2.2');
+\t\t\tui.awaitReconnect(...n1Upgrade.lanAddresses(res.stdout));
 \t\t}).catch(function(e) {
 \t\t\tui.hideModal();
 \t\t\tui.addNotification(null, E('p', {}, String(e)));

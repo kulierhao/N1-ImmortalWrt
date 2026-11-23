@@ -6,7 +6,7 @@
   <p><em>基于 ImmortalWrt 稳定版，专为斐讯 N1 深度定制的旁路由固件</em></p>
 
   <a href="https://github.com/immortalwrt/immortalwrt"><img src="https://img.shields.io/badge/ImmortalWrt-25.12.2-blue.svg?style=flat-square" alt="ImmortalWrt"></a>
-  <a href="https://github.com/unifreq/openwrt_packit"><img src="https://img.shields.io/badge/Kernel-6.12.117_flippy-orange.svg?style=flat-square" alt="Kernel"></a>
+  <a href="https://github.com/unifreq/openwrt_packit"><img src="https://img.shields.io/badge/Kernel-6.12.118_flippy-orange.svg?style=flat-square" alt="Kernel"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-green.svg?style=flat-square" alt="License"></a>
 
   <br><br>
@@ -19,11 +19,11 @@
 
 ## 📌 核心概览
 
-| 📦 固件信息 | 详情 | 🔑 登录信息 | 详情 |
+| 📦 新构建版本 | 详情 | 🔑 登录信息 | 详情 |
 | :--- | :--- | :--- | :--- |
-| **系统** | ImmortalWrt 25.12.2 | **管理页面** | [http://192.168.2.2](http://192.168.2.2) |
-| **内核** | 6.12.117-flippy-95+o | **用户名** | `root` |
-| **主题** | Carbon 1.1.6-r1 | **密码** | *(空)* 首登后设置 |
+| **系统** | ImmortalWrt 25.12.2 | **管理页面** | [http://192.168.2.253](http://192.168.2.253) |
+| **内核** | 6.12.118-flippy-95+o | **用户名** | `root` |
+| **主题** | Carbon 1.1.8-r1 | **密码** | *(空)* 首登后设置 |
 
 <br>
 
@@ -40,9 +40,9 @@
 
 ## 🔌 网络配置
 
-> 💡 **设定**：本固件专为旁路由环境预设，默认网络配置如下：
+> 💡 **设定**：新构建的默认网络配置如下，可通过 LuCI 的「网络 → 接口」编辑 LAN 地址。已发布固件的版本和默认地址以各自的发布说明为准。
 
-- **默认 IP**：`192.168.2.2`
+- **默认 IP**：`192.168.2.253`
 - **默认网关**：`192.168.2.1`
 - **默认 DNS**：`192.168.2.1`
 
@@ -53,11 +53,11 @@
 > ⚠️ **警告**：安装将重新分区并**彻底清除 eMMC 中的原有系统、配置和数据**，请提前备份。
 
 1. **准备镜像**：下载固件及 `SHA256SUMS`，校验 `.img.gz` 文件。
-2. **U 盘引导**：设备需已具备 U 盘启动条件。使用 [Rufus](https://rufus.ie/zh/#download) 或 [balenaEtcher](https://etcher.balena.io/#download-etcher) 等工具将镜像写入 U 盘，从 U 盘启动 N1 并确认系统运行正常。
+2. **U 盘引导**：使用 [Rufus](https://rufus.ie/zh/#download) 或 [balenaEtcher](https://etcher.balena.io/#download-etcher) 等工具将镜像写入 U 盘，从 U 盘启动 N1 并确认系统运行正常。
 3. **执行安装**：安装使用镜像中的出厂系统，默认保留现有底层引导。U 盘上修改的密码、配置及后装软件不会迁入 eMMC。通过 SSH 登录 N1，执行以下安装命令：
    
    ```bash
-   ssh root@192.168.2.2
+   ssh root@192.168.2.253
    emmc
    ```
 
@@ -77,7 +77,7 @@
 3. 上传本项目新版本的 `.img.gz` 固件，校验通过后确认升级，等待设备自动重启。
 
 **配置保留策略**：
-默认勾选“保留软件和配置”。升级会迁移配置和密码，并预先恢复额外安装的软件包；缺包或依赖不兼容时会停止升级。取消勾选后，使用新固件的默认设置，请通过 `192.168.2.2` 重新连接并设置密码。两种升级方式都保留 `EMMC_SHARED` 中的个人文件。
+默认勾选“保留软件和配置”。升级会保留 LAN 地址、密码等配置，并预先恢复额外安装的软件包。缺包或依赖不兼容时会停止升级。取消勾选后，请使用目标固件的默认地址重新连接并设置密码。新构建的默认地址为 `192.168.2.253`。两种升级方式都保留 `EMMC_SHARED` 中的个人文件。
 
 <br>
 

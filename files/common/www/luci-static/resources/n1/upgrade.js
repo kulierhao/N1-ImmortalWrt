@@ -32,15 +32,26 @@ function waitCheck() {
     });
 }
 
-function monitor(keep) {
-    ui.showModal(_('Upgrading firmware…'), [
-        E('p', { 'class': 'spinning' }, _('Wait for the device to restart. With reset settings, reconnect at 192.168.2.2.'))
-    ]);
+function lanAddresses(value) {
+    return (value || '').trim().split(/\s+/)
+        .map(address => address.split('/')[0])
+        .filter(address => /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(address) &&
+            address.split('.').every(octet => Number(octet) <= 255));
+}
+
+function monitor(keep, defaultAddress) {
+    const host = keep ? window.location.host : defaultAddress;
+    const content = [E('p', { 'class': 'spinning' }, _('Wait for the device to restart.'))];
+    if (!keep) {
+        content.push(E('p', {}, host
+            ? [_('Management address after restart'), ' ', E('code', {}, host)]
+            : _('Reconnect using the default address listed in the firmware release notes.')));
+    }
+    ui.showModal(_('Upgrading firmware…'), content);
     function reconnect() {
         window.clearInterval(timer);
-        window.setTimeout(function() {
-            ui.awaitReconnect(keep ? window.location.host : '192.168.2.2');
-        }, 10000);
+        if (host)
+            window.setTimeout(function() { ui.awaitReconnect(host); }, 10000);
     }
     const timer = window.setInterval(function() {
         run(['status']).then(function(status) {
@@ -57,6 +68,8 @@ function monitor(keep) {
 }
 
 return baseclass.extend({
+    lanAddresses: lanAddresses,
+
     handleUpload: function() {
         const keep = E('input', { 'type': 'checkbox', 'checked': 'checked' });
         const upload = ui.createHandlerFn(this, function() {
@@ -79,7 +92,7 @@ return baseclass.extend({
                             'class': 'cbi-button cbi-button-negative',
                             'click': ui.createHandlerFn(null, function() {
                                 return run(['start', retain ? 'keep' : 'clean', info[2]])
-                                    .then(function() { monitor(retain); })
+                                    .then(function() { monitor(retain, lanAddresses(info[4])[0]); })
                                     .catch(function(error) { ui.addNotification(null, E('p', {}, String(error))); });
                             })
                         }, _('Upgrade firmware'))

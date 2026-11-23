@@ -69,7 +69,8 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
         digest = hashlib.sha256((files / 'fixture.img.gz').read_bytes()).hexdigest()
         (files / 'SHA256SUMS').write_text(digest + '  fixture.img.gz\n')
         (base / 'firmware/build.env').write_text(
-            'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE=6.12.117-flippy-95+o\nCARBON_PACKAGE_VERSION=1.1.6-r1\n')
+            'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE=6.12.117-flippy-95+o\n'
+            'CARBON_PACKAGE_VERSION=1.1.6-r1\nN1_DEFAULT_LAN_IP=192.168.5.253\n')
         (base / 'firmware/resolved-package-versions.txt').write_text(
             'luci-app-homeproxy=1.0\nsing-box=1.0\n')
         (base / 'scenario.json').write_text(json.dumps(config))
@@ -100,7 +101,9 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
             assert ('create' in operations) == (state == 'create'), calls
             assert operations[-2:] == ['upload', 'edit'], calls
         assert any(call[:2] == ['release', 'download'] for call in calls)
-        assert f'<!-- n1-build: n1-firmware-123-{build_attempt} -->' in (base / 'release-notes.md').read_text()
+        notes = (base / 'release-notes.md').read_text()
+        assert f'<!-- n1-build: n1-firmware-123-{build_attempt} -->' in notes
+        assert '默认地址：`192.168.5.253`' in notes
 
 
 run_case({}, tag)
