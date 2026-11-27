@@ -59,6 +59,8 @@ with tempfile.TemporaryDirectory() as temporary:
         'etc/apk/world': 'base\n',
         'etc/apk/keys/official.pem': 'new key',
         'etc/shadow': 'root::0:0:99999:7:::\nsing-box:!:1:0:99999:7:::\n',
+        'www/luci-static/resources/n1/upgrade.js': 'new upgrade view\n',
+        'usr/lib/lua/luci/i18n/n1.zh-cn.lmo': 'new translations\n',
     }
     for name, content in rootfiles.items():
         write(image_root / name, content)
@@ -125,6 +127,7 @@ sleep() { :; }
 df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nfixture 4194304 0 4194304 0%% /fixture\n'; }
 lsblk() {
     if [[ "$*" == *PATH,MAJ:MIN* ]]; then printf '%s\n' '/dev/loop999999 7:999  ' '/dev/loop999999p1 7:1000  ' '/dev/loop999999p2 7:1001  ';
+    elif [[ "$*" == *UUID* ]]; then echo running-root-uuid;
     elif [[ "$*" != *MOUNTPOINTS* ]]; then echo 2147483648; fi
 }
 losetup() {
@@ -272,7 +275,10 @@ unmount_loop_auto
         'etc/config/homeproxy': 'custom DNS\n',
         'etc/config/extra-app': 'extra settings\n',
         'etc/extra-app.conf': 'registered settings\n',
-        'lib/apk/packages/extra.conffiles_static': '/etc/extra-app.conf hash\n/etc/n1-build/source-commit hash\n/etc/n1-build/build-revision hash\n',
+        'lib/apk/packages/extra.conffiles_static': (
+            '/etc/extra-app.conf hash\n/etc/n1-build/source-commit hash\n/etc/n1-build/build-revision hash\n'
+            '/www/luci-static/resources/n1/upgrade.js hash\n/usr/lib/lua/luci/i18n/n1.zh-cn.lmo hash\n'
+        ),
         'etc/n1-build/source-commit': 'b' * 40 + '\n',
         'etc/n1-build/build-revision': 'r10 · bbbbbbb\n',
         'etc/apk/world': 'base\n',
@@ -286,18 +292,28 @@ unmount_loop_auto
         'etc/init.d/old-init': 'must not migrate',
         'etc/init.d/cron': '#!/bin/sh\nUSE_PROCD=1\n',
         'usr/bin/old-program': 'must not migrate',
+        'www/luci-static/resources/n1/upgrade.js': 'old upgrade view\n',
+        'usr/lib/lua/luci/i18n/n1.zh-cn.lmo': 'old translations\n',
     }.items():
         write(oldroot / name, content)
     (oldroot / 'etc/init.d/cron').chmod(0o755)
     (oldroot / 'etc/rc.d').mkdir()
     (oldroot / 'etc/rc.d/S50cron').symlink_to('../init.d/cron')
     for mode in ['clean', 'keep', 'keep-package', 'keep-feed-conflict', 'package-failure', 'owner-failure',
-                 'root-failure', 'fs-failure', 'boot-failure', 'delete-failure']:
+                 'root-failure', 'fs-failure', 'boot-failure', 'boot-verify-failure', 'delete-failure',
+                 'restore-failure', 'pending-restore', 'pending-reboot', 'reboot-failure']:
         shutil.rmtree(live_boot, ignore_errors=True)
         live_boot.mkdir()
         write(live_boot / 'old-boot', 'original')
+        write(live_boot / 'zImage', 'running kernel')
+        write(live_boot / 'uInitrd', 'running ramdisk')
+        old_uuid = 'other-root-uuid' if mode == 'pending-reboot' else 'running-root-uuid'
+        write(live_boot / 'uEnv.txt', f'APPEND=root=UUID={old_uuid} rootfstype=btrfs\n')
         for name in ['new-root', 'new-boot', 'boot-backup']:
             shutil.rmtree(stage / name, ignore_errors=True)
+        if mode == 'pending-restore':
+            write(stage / 'boot-backup/pending', '')
+            write(stage / 'boot-backup/boot.tar', 'existing recovery archive')
         reset()
         target_feed = image_root / 'etc/apk/repositories.d/customfeeds.list'
         if mode == 'keep-feed-conflict':
@@ -324,7 +340,10 @@ btrfs() {
     elif [[ "$1 $2" == 'device stats' ]]; then [[ "$mode" != fs-failure ]];
     else return 90; fi
 }
-fixture_reboot() { echo reboot >>"$stage/calls"; }
+fixture_reboot() {
+    [[ "$mode" != reboot-failure ]] || return 20
+    echo reboot >>"$stage/calls"
+}
 chroot() {
     [[ "$IPKG_INSTROOT" == / && "$4" == /etc/init.d/cron && "$5" == enable ]] || return 90
     : >"$1/var/lock/procd_cron.lock" || return 1
@@ -332,10 +351,21 @@ chroot() {
 }
 tar() {
     if [[ "$mode" == root-failure && "$1" == -xzpf && "$2" == "$payload/rootfs.tar.gz" ]]; then return 17; fi
+    if [[ "$mode" == restore-failure && "$1" == -xpf && "$2" == */boot-backup/boot.tar ]]; then
+        echo 'tar: input/output error' >&2
+        return 19
+    fi
     command tar "$@"
 }
 cp() {
-    if [[ "$mode" == boot-failure && "$1" == -R ]]; then return 18; fi
+    if [[ "$1" == -R ]]; then
+        if [[ "$mode" == boot-failure || "$mode" == restore-failure ]]; then return 18; fi
+        if [[ "$mode" == boot-verify-failure ]]; then
+            command cp "$@"
+            echo corrupt >"${@: -1}/zImage"
+            return
+        fi
+    fi
     command cp "$@"
 }
 rm() {
@@ -349,6 +379,8 @@ elif [[ "$mode" == keep-package ]]; then
         prepared_root=$stage/prepared-root
         mkdir -p "$prepared_root"/{root,etc,bin,sbin,lib,opt,usr,www}
         cp -a "$image_root/etc/." "$prepared_root/etc/"
+        cp -a "$image_root/www/." "$prepared_root/www/"
+        cp -a "$image_root/usr/." "$prepared_root/usr/"
         mkdir -p "$prepared_root/usr/bin"
         echo restored >"$prepared_root/usr/bin/extra-app"
         echo defaults >"$prepared_root/etc/config/extra-app"
@@ -356,6 +388,9 @@ elif [[ "$mode" == keep-package ]]; then
         . "''' + str(PROJECT / 'files/common/usr/libexec/n1/packages.sh') + r'''"
     }
 fi
+rm -f "$stage/error"
+worker_error=$stage/error
+trap finish EXIT
 inspect "$3"
 close_image
 expand_image() { return 91; }
@@ -365,10 +400,15 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         result = subprocess.run(['bash', '-c', script, 'test', str(helper), str(stage),
                                  checksum(upload), str(image_root), str(runtime), str(oldroot), mode],
                                 capture_output=True, text=True, env=env)
-        if mode in ['package-failure', 'owner-failure', 'keep-feed-conflict']:
+        if mode in ['package-failure', 'owner-failure', 'keep-feed-conflict', 'pending-restore', 'pending-reboot']:
             assert result.returncode != 0
             assert not (stage / 'calls').exists(), 'Preflight failure must precede formatting'
             assert (live_boot / 'old-boot').read_text() == 'original'
+            if mode == 'pending-restore':
+                assert (stage / 'boot-backup/boot.tar').read_text() == 'existing recovery archive'
+                assert '尚未完成核验' in result.stderr
+            if mode == 'pending-reboot':
+                assert '指向其他系统分区' in result.stderr
             shutil.rmtree(stage / 'lock', ignore_errors=True)
             continue
         assert (stage / 'calls').exists(), result.stderr
@@ -399,6 +439,8 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
                 assert 'root::' in (installed / '.snapshots/etc-000/shadow').read_text()
                 assert not (installed / 'etc/init.d/old-init').exists()
                 assert not (installed / 'usr/bin/old-program').exists()
+                assert (installed / 'www/luci-static/resources/n1/upgrade.js').read_text() == 'new upgrade view\n'
+                assert (installed / 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo').read_text() == 'new translations\n'
                 if mode == 'keep-package':
                     assert (installed / 'usr/bin/extra-app').read_text() == 'restored\n'
                     assert 'attributes' in calls
@@ -409,7 +451,25 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         else:
             assert result.returncode != 0, mode
             assert 'reboot' not in calls
-            assert (live_boot / 'old-boot').read_text() == 'original'
+            retry = run('layout() { :; }; main status')
+            message = (stage / 'error').read_text().strip()
+            assert retry.stdout.splitlines() == ['failed', 'N1_ERROR: ' + message], retry.stdout
+            assert 'tar:' not in retry.stdout
+            if mode == 'restore-failure':
+                assert '恢复未通过核验' in message and 'tar: input/output error' in result.stderr
+                assert (stage / 'boot-backup/pending').is_file()
+                with tarfile.open(stage / 'boot-backup/boot.tar') as boot_archive:
+                    assert boot_archive.extractfile('./old-boot').read() == b'original'
+            elif mode == 'reboot-failure':
+                assert '自动重启失败，请手动重启' in message
+                assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
+            else:
+                assert (live_boot / 'old-boot').read_text() == 'original'
+                if mode in ['boot-failure', 'boot-verify-failure']:
+                    assert '原启动文件已恢复并通过核验' in message
+                    assert not (stage / 'boot-backup/pending').exists()
+                elif mode == 'delete-failure':
+                    assert (stage / 'boot-backup/pending').is_file()
         shutil.rmtree(stage / 'lock', ignore_errors=True)
 
     # Failed workers must clean temporary files, while preserving BOOT recovery.

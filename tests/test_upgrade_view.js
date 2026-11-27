@@ -7,7 +7,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,
     '../files/common/www/luci-static/resources/n1/upgrade.js'), 'utf8');
 const translations = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/i18n/zh-cn.json'), 'utf8'));
-const messages = { Cancel: '取消', Close: '关闭', ...translations };
+const messages = { Cancel: '取消', Close: '关闭', 'Upload has been cancelled': '上传已被取消', ...translations };
 
 function translate(text) {
     assert(Object.hasOwn(messages, text), 'Missing Chinese translation for ' + text);
@@ -46,7 +46,8 @@ assert.match(source, /'require baseclass';/);
 assert.match(translations['Checking image integrity, partition capacity and upgrade compatibility. Please wait…'], /请稍候/);
 
 async function test(keep, fail, targetAddress, expectedHost,
-    { change = false, replaced = false, extras = '0', writeFailure = false } = {}) {
+    { change = false, replaced = false, extras = '0', writeFailure = false,
+        uploadFailure = false, checkFailure = false, disconnectOnReboot = false } = {}) {
     const calls = [];
     const inputs = [];
     const reconnects = [];
@@ -68,7 +69,13 @@ async function test(keep, fail, targetAddress, expectedHost,
     };
     const ui = {
         createHandlerFn: (context, fn) => (...args) => fn.apply(context, args),
-        uploadFile: async file => { assert(file.endsWith('/firmware.img.gz')); uploads++; },
+        uploadFile: async (file, progress, showError) => {
+            assert(file.endsWith('/firmware.img.gz'));
+            assert.equal(showError, false, 'LuCI must leave firmware upload errors to the localized handler');
+            uploads++;
+            if (uploadFailure)
+                throw new Error('NetworkError: request failed');
+        },
         showModal: (title, children) => { modal = { title, children }; modals.push(modal); },
         hideModal: () => { modal = null; },
         addNotification: (_, node) => notifications.push(node.children),
@@ -77,7 +84,8 @@ async function test(keep, fail, targetAddress, expectedHost,
     const api = { exec: async (command, args) => {
         assert.equal(command, '/usr/libexec/n1/upgrade');
         calls.push(args);
-        if (fail && args[0] === 'check') return { code: 1, stderr: '固件校验失败' };
+        if (fail && args[0] === 'check')
+            return { code: 1, stderr: 'tar: invalid archive\nN1_ERROR: 固件校验失败' };
         if (args[0] === 'check') { checks++; statusPolls = 0; }
         if (args[0] === 'prepare') return { code: 0, stdout: '/mnt/mmcblk2p4/.n1-upgrade/firmware.img.gz' };
         if (args[0] === 'status') {
@@ -87,10 +95,17 @@ async function test(keep, fail, targetAddress, expectedHost,
                     'running\nverifying', 'running\nboot', 'running\nfinishing', 'done'
                 ];
                 if (writeFailure)
-                    return { code: 0, stdout: 'failed\n写入校验未通过' };
+                    return { code: 0, stdout: 'failed\nN1_ERROR: 写入校验未通过\nsha256sum: mismatch' };
+                if (disconnectOnReboot && upgradePolls >= 6) {
+                    if (upgradePolls++ === 6)
+                        return { code: 0, stdout: 'running\nrebooting' };
+                    throw new Error('NetworkError: connection interrupted');
+                }
                 return { code: 0, stdout: state[upgradePolls++] };
             }
             if (statusPolls++ === 0) return { code: 0, stdout: 'checking\nunpacking' };
+            if (checkFailure)
+                return { code: 0, stdout: 'failed\ntar: unexpected end of file' };
             const digest = replaced && checks > 1 ? 'c' : 'b';
             return { code: 0, stdout: ['checked', '25.12.2', 'a'.repeat(40), digest.repeat(64),
                                       extras, targetAddress].join('\n') };
@@ -122,11 +137,17 @@ async function test(keep, fail, targetAddress, expectedHost,
     view.handleUpload();
     inputs[inputs.length - 1].checked = keep;
     await button(modal, '上传固件').attrs.click();
+    if (uploadFailure) {
+        assert.equal(modal, null);
+        assert.deepEqual(notifications, ['固件上传失败，请检查连接和设备可用空间后重试。']);
+        assert(!calls.some(args => args[0] === 'check'));
+        return;
+    }
     assert(calls.some(args => args[0] === 'check' && args[1] === (keep ? 'keep' : 'clean')));
     assert(!calls.some(args => args[0] === 'start'));
-    if (fail) {
+    if (fail || checkFailure) {
         assert.equal(modal, null);
-        assert.deepEqual(notifications, ['固件校验失败']);
+        assert.deepEqual(notifications, [fail ? '固件校验失败' : '固件校验失败，请通过 SSH 查看升级日志。']);
         return;
     }
     assertConfirmation(modal, keep, extras);
@@ -180,6 +201,12 @@ async function test(keep, fail, targetAddress, expectedHost,
         await new Promise(setImmediate);
         assert.equal(modal.children[0].textContent, phase);
     }
+    if (disconnectOnReboot) {
+        assert.equal(reconnects.length, 0);
+        poll();
+        await new Promise(setImmediate);
+        assert.equal(modal.children[0].textContent, '正在重启设备…');
+    }
     assert.deepEqual(reconnects, expectedHost ? [expectedHost] : []);
 }
 
@@ -190,8 +217,11 @@ async function test(keep, fail, targetAddress, expectedHost,
     await test(false, false, '999.0.0.1');
     await test(false, false, '');
     await test(true, true);
+    await test(true, false, '', null, { uploadFailure: true });
+    await test(true, false, '', null, { checkFailure: true });
     await test(true, false, '192.168.2.253', '10.20.3.42:8443', { extras: '2' });
     await test(false, false, '192.168.2.253', null, { writeFailure: true });
+    await test(false, false, '192.168.2.253', '192.168.2.253', { disconnectOnReboot: true });
     await test(true, false, '192.168.2.253', '192.168.2.253', { change: true, extras: '2' });
     await test(false, false, '192.168.2.253', '10.20.3.42:8443', { change: true });
     await test(true, false, '192.168.2.253', null, { change: true, replaced: true });

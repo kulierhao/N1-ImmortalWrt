@@ -172,6 +172,21 @@ def integrate_view(source):
     assert "L.bind(n1Upgrade.handleUpload, n1Upgrade)" in source
     return source
 
+def integrate_upload_diagnostics(source):
+    # Let the firmware upgrader show its localized error without a second
+    # notification containing the raw CGI response. Other callers keep LuCI's
+    # existing behavior. Match both upstream source and packaged jsmin output.
+    signature = r'\buploadFile\(\s*path\s*,\s*progressStatusNode\s*\)'
+    source, count = re.subn(signature, 'uploadFile(path, progressStatusNode, showError = true)', source)
+    if count != 1:
+        raise ValueError('Unknown LuCI upload function')
+    notice = (r"UI\.prototype\.addNotification\(\s*null\s*,\s*"
+              r"E\(\s*'p'\s*,\s*_\('Upload request failed: %s'\)\.format\(reply\.message\)\s*\)\s*\)")
+    source, count = re.subn(notice, lambda m: 'if (showError) ' + m[0], source)
+    if count != 1:
+        raise ValueError('Unknown LuCI upload failure notification')
+    return source
+
 def integrate_acl(data):
     group = data["luci-mod-system-flash"]
     read, write = group["read"], group["write"]
@@ -202,13 +217,16 @@ def integrate_menu(data):
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     view = root / "www/luci-static/resources/view/system/flash.js"
+    ui = root / "www/luci-static/resources/ui.js"
     acl = root / "usr/share/rpcd/acl.d/luci-mod-system.json"
     menu = root / "usr/share/luci/menu.d/luci-mod-system.json"
     new_view = integrate_view(view.read_text())
+    new_ui = integrate_upload_diagnostics(ui.read_text())
     new_acl = json.dumps(integrate_acl(json.loads(acl.read_text())),
                          ensure_ascii=False, indent=2) + "\n"
     new_menu = json.dumps(integrate_menu(json.loads(menu.read_text())),
                           ensure_ascii=False, indent=2) + "\n"
     view.write_text(new_view)
+    ui.write_text(new_ui)
     acl.write_text(new_acl)
     menu.write_text(new_menu)

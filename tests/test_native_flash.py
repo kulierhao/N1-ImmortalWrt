@@ -69,6 +69,29 @@ for invalid in (
     else:
         raise AssertionError("Unsupported native LuCI layout was accepted")
 
+stock_upload = '''
+return {
+    uploadFile(path, progressStatusNode) {
+        const reply = { message: 'I/O failure while writing target file' };
+        UI.prototype.addNotification(null, E('p', _('Upload request failed: %s').format(reply.message)));
+    }
+};
+'''
+for source_upload in (stock_upload, re.sub(r'\s*([(),;{}])\s*', r'\1', stock_upload)):
+    upload_runtime = module.integrate_upload_diagnostics(source_upload)
+    upload_test = '''
+const assert = require('node:assert/strict');
+const source = require('node:fs').readFileSync(0, 'utf8');
+const messages = [];
+const UI = { prototype: { addNotification: (_, message) => messages.push(message) } };
+const ui = new Function('UI', 'E', '_', source)(UI, (_, value) => value, () => ({ format: value => value }));
+ui.uploadFile('/tmp/backup');
+assert.deepEqual(messages, ['I/O failure while writing target file']);
+ui.uploadFile('/firmware.img.gz', null, false);
+assert.equal(messages.length, 1);
+'''
+    subprocess.run(['node', '-e', upload_test], input=upload_runtime, text=True, check=True)
+
 stock = {"luci-mod-system-flash": {
     "read": {
         "cgi-io": ["backup", "download"],

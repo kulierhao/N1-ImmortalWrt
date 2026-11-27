@@ -42,7 +42,8 @@ with tarfile.open(sys.argv[1]) as archive:
     assert archive.extractfile('etc/shadow').read().splitlines()[0].split(b':')[1] == b''
     files = ('etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common',
              'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
-             'www/luci-static/resources/n1/upgrade.js', 'www/luci-static/resources/view/system/flash.js')
+             'www/luci-static/resources/n1/upgrade.js', 'www/luci-static/resources/view/system/flash.js',
+             'www/luci-static/resources/ui.js')
     for item in sorted(map(archive.getmember, files), key=lambda member: member.offset):
         assert archive.extractfile(item).read() == (Path(sys.argv[4]) / item.name).read_bytes(), item.name
     assert not any(n.startswith(('root/.ssh','root/.ash_history','etc/dropbear/dropbear_','etc/ssh/ssh_host_')) for n in names)

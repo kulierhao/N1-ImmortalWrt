@@ -9,7 +9,13 @@ image_loop=''
 image_root=''
 image_boot=''
 root_mounted=0
-die() { echo "$*" >&2; exit 1; }
+die() {
+    printf 'N1_ERROR: %s\n' "$*" >&2
+    if [[ -n "${worker_error:-}" ]]; then
+        printf '%s\n' "$*" >"$worker_error" || true
+    fi
+    exit 1
+}
 
 set_phase() {
     printf '%s\n' "$1" >"$stage/phase"
@@ -284,6 +290,9 @@ preserve() {
                 etc/apk/config|etc/apk/repositories.d/distfeeds.list|etc/passwd|etc/group|etc/shadow|\
                 etc/banner|etc/profile*|etc/inittab|etc/init.d*|etc/rc.d*|etc/uci-defaults*|etc/hotplug.d*|\
                 etc/modules*|etc/modprobe.d*|bin*|sbin*|lib*|usr/bin*|usr/sbin*|usr/libexec/n1*|\
+                usr/lib/lua/luci/i18n/n1.*.lmo|usr/share/ucode/luci/template/header.ut|\
+                www/luci-static/resources/ui.js|www/luci-static/resources/n1/upgrade.js|\
+                www/luci-static/resources/view/system/flash.js|www/luci-static/resources/view/status/include/10_system.js|\
                 boot*|dev*|proc*|sys*|tmp*|var*) continue ;;
             esac
             if [[ "$file" == etc/apk/repositories.d/* ]]; then
@@ -337,17 +346,37 @@ clear_boot() (
     for path in /boot/*; do rm -rf -- "$path" || exit 1; done
 )
 
+check_running_boot() {
+    local uuid
+    [[ ! -e "$stage/boot-backup/pending" ]] ||
+        die '上次启动文件处理尚未完成核验。请保持设备运行，通过 SSH 检查升级日志。'
+    uuid=$(lsblk -dn -o UUID "$root") || die '无法读取当前系统分区的 UUID'
+    [[ -n "$uuid" && -s /boot/zImage && -s /boot/uInitrd && -s /boot/uEnv.txt ]] ||
+        die '当前启动文件不完整，已停止升级'
+    awk -v expected="root=UUID=$uuid" '
+        /^APPEND=/ {
+            entries++
+            sub(/^APPEND=/, "")
+            sub(/\r$/, "")
+            for (i=1; i<=NF; i++)
+                if ($i ~ /^root=/) { roots++; arg=$i }
+        }
+        END { exit !(entries == 1 && roots == 1 && arg == expected) }
+    ' /boot/uEnv.txt || die '启动配置指向其他系统分区，请先确认启动状态'
+}
+
 install() {
     local keep=$1 expected=$2 mp=$stage/new-root bootbackup=$stage/boot-backup
     local active_theme
     [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
+    check_running_boot
     reuse_image "$expected"
     set_phase preparing
     prepare_software "$keep"
     [[ "$keep" != keep ]] || preserve
     set_phase writing
     rm -rf "$bootbackup"; mkdir "$bootbackup"
-    tar -cpf "$bootbackup/boot.tar" -C /boot .
+    tar -cpf "$bootbackup/boot.tar" -C /boot . || die '创建原启动文件备份失败，已停止升级'
     echo "$root" >"$bootbackup/root-device"
     # Refuse any nested mount; unmount the one ordinary automount only.
     local mounts
@@ -444,26 +473,49 @@ EOF
     grep -q "root=UUID=$uuid" "$stage/new-boot/uEnv.txt"
     (cd "$stage/new-boot"; find . -type f -exec sha256sum {} +) >"$stage/copied-boot.sha256"
     close_image || die '镜像设备卸载失败，已停止更新启动分区'
-    # Shared FAT boot is not transactional. Keep a full backup on p4 and
-    # restore it on a reported copy error; power loss still requires USB rescue.
+    rm -f "$stage/settings.tar.gz" "$stage/root.shadow"
+    rm -rf "$stage/prepared-root"
+    rm -f "$upload" "$stage/image.img" "$stage/image-cache" "$stage/rootfs.list" "$stage/boot.list"
+    # Record the in-progress switch before touching FAT. A failed restore or
+    # an interruption must not let a retry overwrite the boot backup.
+    : >"$bootbackup/pending"
+    sync
     if ! (clear_boot &&
           cp -R "$stage/new-boot/." /boot/ && sync &&
           (cd /boot; sha256sum -c "$stage/copied-boot.sha256" >&2)); then
-        clear_boot
-        tar -xpf "$bootbackup/boot.tar" -C /boot
-        sync
-        die '启动文件更新失败，已尝试恢复原启动文件；请勿强制断电'
+        if clear_boot && tar -xpf "$bootbackup/boot.tar" -C /boot && sync &&
+           tar -df "$bootbackup/boot.tar" -C /boot &&
+           rm -f "$bootbackup/pending"; then
+            die '启动文件更新失败，原启动文件已恢复并通过核验'
+        fi
+        die '启动文件恢复未通过核验，已保留备份。请保持设备运行，通过 SSH 检查升级日志。'
     fi
+    rm -f "$bootbackup/pending" || die '新启动文件已写入，但无法保存升级状态。请通过 SSH 检查升级日志。'
     set_phase finishing
-    rm -f "$stage/settings.tar.gz" "$stage/root.shadow"
-    rm -rf "$stage/new-boot" "$stage/prepared-root"
-    rm -f "$upload" "$stage/image.img" "$stage/image-cache" "$stage/rootfs.list" "$stage/boot.list"
+    rm -rf "$stage/new-boot" || echo '启动临时目录清理失败' >&2
     sync
     set_phase rebooting
-    echo done >"$stage/state"
     sleep 3
-    /sbin/reboot
+    /sbin/reboot || die '新固件已写入，自动重启失败，请手动重启。'
+    echo done >"$stage/state"
 }
+
+record_failure() {
+    local phase reason
+    [[ ! -s "$stage/error" ]] || return 0
+    phase=$(cat "$stage/phase" 2>/dev/null)
+    case "$phase" in
+        unpacking) reason='固件解压失败' ;;
+        validating) reason='固件校验失败' ;;
+        preparing) reason='无法准备配置或额外软件包' ;;
+        writing) reason='备用系统分区写入失败' ;;
+        verifying) reason='新系统的写入校验失败' ;;
+        boot) reason='启动文件处理失败' ;;
+        *) reason='升级未能完成' ;;
+    esac
+    printf '%s，请通过 SSH 查看升级日志。\n' "$reason" >"$stage/error"
+}
+
 finish() {
     local result=$? cleanup_ok=1
     trap - EXIT
@@ -481,7 +533,11 @@ finish() {
     fi
     rm -rf -- "$stage/prepared-root" "$stage/new-boot" || cleanup_ok=0
     rm -f -- "$stage/settings.tar.gz" "$stage/root.shadow" || cleanup_ok=0
-    if [[ $result != 0 || $cleanup_ok != 1 ]]; then
+    if [[ $result != 0 ]]; then
+        record_failure
+        echo failed >"$stage/state"
+    elif [[ $cleanup_ok != 1 && $(cat "$stage/state") != done ]]; then
+        echo '升级临时文件清理失败，请通过 SSH 查看升级日志。' >"$stage/error"
         echo failed >"$stage/state"
     fi
     if [[ $cleanup_ok == 1 ]]; then
@@ -500,6 +556,7 @@ main() {
         prepare)
             mkdir "$lock" 2>/dev/null || die '已有升级任务，请等待或检查日志'
             trap 'rmdir "$lock"' EXIT
+            check_running_boot
             rm -f "$stage/image.img" "$stage/image-cache"
             echo idle >"$stage/state"
             [[ $(df -Pk "$stage" | awk 'NR==2 {print $4}') -gt 786432 ]] || die '共享分区空间不足，请先清理文件'
@@ -517,6 +574,7 @@ main() {
         check)
             [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
             mkdir "$lock" 2>/dev/null || die '已有升级任务'
+            rm -f "$stage/error"
             printf '%s\n' validating >"$stage/phase"
             echo checking >"$stage/state"
             (trap '' HUP; exec "$0" check-worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
@@ -524,6 +582,7 @@ main() {
             ;;
         check-worker)
             trap finish EXIT
+            worker_error=$stage/error
             rm -rf "$stage/prepared-root"
             if [[ -n "$expected" ]]; then
                 reuse_image "$expected"
@@ -554,6 +613,7 @@ main() {
                 rmdir "$lock"
                 die '请先上传并校验固件'
             fi
+            rm -f "$stage/error"
             printf '%s\n' validating >"$stage/phase"
             echo running >"$stage/state"
             (trap '' HUP; exec "$0" worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
@@ -561,6 +621,7 @@ main() {
             ;;
         worker)
             trap finish EXIT
+            worker_error=$stage/error
             rm -rf "$stage/prepared-root"
             install "$keep" "$expected"
             ;;
@@ -574,7 +635,11 @@ main() {
             case "$state" in
                 checked) cat "$stage/info" ;;
                 checking|running) cat "$stage/phase" ;;
-                failed) tail -n 20 "$stage/upgrade.log" 2>/dev/null || true ;;
+                failed)
+                    if [[ -s "$stage/error" ]]; then
+                        printf 'N1_ERROR: %s\n' "$(head -n 1 "$stage/error")"
+                    fi
+                    ;;
             esac
             ;;
         *) die '不支持的操作' ;;

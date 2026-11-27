@@ -5,10 +5,16 @@
 'require fs';
 'require ui';
 
+function failureReason(output) {
+    return /^N1_ERROR: (.+)$/m.exec(output || '')?.[1];
+}
+
 function run(args) {
-    return fs.exec('/usr/libexec/n1/upgrade', args).then(function(result) {
+    return fs.exec('/usr/libexec/n1/upgrade', args).catch(function() {
+        throw new Error(_('Cannot contact the device. Please try again.'));
+    }).then(function(result) {
         if (result.code !== 0)
-            throw new Error(result.stderr || _('Operation failed'));
+            throw new Error(failureReason(result.stderr) || _('Operation failed'));
         return result.stdout.trim();
     });
 }
@@ -37,7 +43,8 @@ function waitCheck(elapsed, message) {
                 if (lines[0] === 'checked')
                     return resolve(lines.slice(1));
                 if (lines[0] === 'failed')
-                    return reject(new Error(lines.slice(1).join('\n')));
+                    return reject(new Error(failureReason(lines[1]) ||
+                        _('Firmware check failed. Check the upgrade log via SSH.')));
                 if (Date.now() >= deadline)
                     return reject(new Error(_('Firmware check timed out. Check the upgrade log before retrying.')));
                 window.setTimeout(poll, 2000);
@@ -60,6 +67,7 @@ function monitor(keep, defaultAddress) {
     const step = E('p', { 'class': 'spinning' }, phases.validating());
     const elapsed = E('span', {}, '0');
     let polling = false;
+    let rebooting = false;
     ui.showModal(_('Upgrading firmware…'), [
         step,
         E('p', {}, [_('Elapsed time'), ' ', elapsed, ' ', _('seconds')]),
@@ -67,29 +75,36 @@ function monitor(keep, defaultAddress) {
             ? _('Reconnect using your current management address.')
             : _('Reconnect using the default address listed in the firmware release notes.'))
     ]);
+
+    function reconnect() {
+        step.textContent = phases.rebooting();
+        window.clearInterval(timer);
+        if (host)
+            window.setTimeout(function() { ui.awaitReconnect(host); }, 10000);
+    }
+
     const timer = window.setInterval(function() {
         elapsed.textContent = String(Math.floor((Date.now() - started) / 1000));
         if (polling)
             return;
         polling = true;
         run(['status']).then(function(status) {
-            const [state, phase, ...log] = status.split('\n');
-            if (state === 'running' && Object.hasOwn(phases, phase))
+            const [state, phase] = status.split('\n', 2);
+            if (state === 'running' && Object.hasOwn(phases, phase)) {
+                rebooting = phase === 'rebooting';
                 step.textContent = phases[phase]();
-            if (state === 'done') {
-                step.textContent = phases.rebooting();
-                window.clearInterval(timer);
-                if (host)
-                    window.setTimeout(function() { ui.awaitReconnect(host); }, 10000);
             }
+            if (state === 'done') reconnect();
             if (state === 'failed') {
                 window.clearInterval(timer);
                 ui.showModal(_('Upgrade failed'), [
-                    E('pre', { 'style': 'white-space:pre-wrap' }, [phase, ...log].join('\n')),
+                    E('p', {}, failureReason(phase) || _('Upgrade could not finish. Check the upgrade log via SSH.')),
                     E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Close'))
                 ]);
             }
         }).catch(function() {
+            if (rebooting)
+                return reconnect();
             step.textContent = _('Connection interrupted. Checking upgrade status…');
         }).finally(function() {
             polling = false;
@@ -116,7 +131,11 @@ return baseclass.extend({
                 const retain = keep.checked;
                 const mode = retain ? 'keep' : 'clean';
                 const firmware = verifiedDigest ? Promise.resolve() : run(['prepare']).then(function(file) {
-                    return ui.uploadFile(file);
+                    return ui.uploadFile(file, null, false).catch(function(error) {
+                        if (error?.message === _('Upload has been cancelled'))
+                            throw error;
+                        throw new Error(_('Firmware upload failed. Check the connection and available storage.'));
+                    });
                 });
                 return firmware.then(function() {
                     const elapsed = E('span', {}, '0');

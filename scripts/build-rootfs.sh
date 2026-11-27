@@ -143,6 +143,7 @@ python3 "$project/tests/test_native_flash.py" \
     "$tree/usr/share/rpcd/acl.d/luci-mod-system.json"
 python3 "$project/scripts/integrate-native-flash.py" "$tree"
 node --check "$tree/www/luci-static/resources/view/system/flash.js"
+node --check "$tree/www/luci-static/resources/ui.js"
 (cd "$tree"; find etc/apk/keys -type f -exec sha256sum {} \;) >"$tree/etc/n1-build/apk-keys.sha256"
 
 # Retain official source identifiers for provenance.

@@ -61,7 +61,7 @@ required = [
     'etc/n1-build/identity.json', 'usr/share/n1/NOTICE',
     'etc/n1-build/apk-keys.sha256',
     'usr/libexec/n1/backup', 'www/luci-static/resources/n1/upgrade.js',
-    'www/luci-static/resources/view/system/flash.js',
+    'www/luci-static/resources/view/system/flash.js', 'www/luci-static/resources/ui.js',
 ]
 for name in required:
     assert (root / name).is_file(), f'Missing: {name}'
@@ -97,6 +97,8 @@ assert (root / upgrade_path).read_bytes() == (project / 'files/common' / upgrade
     'The packaged upgrade view must match the project source'
 native_flash = (root / 'www/luci-static/resources/view/system/flash.js').read_text()
 assert "L.bind(n1Upgrade.handleUpload, n1Upgrade)" in native_flash
+assert 'uploadFile(path, progressStatusNode, showError = true)' in (
+    root / 'www/luci-static/resources/ui.js').read_text()
 assert "/usr/libexec/n1/backup" in native_flash
 assert "/sbin/sysupgrade" not in native_flash
 menu = json.loads((root / 'usr/share/luci/menu.d/luci-mod-system.json').read_text())
