@@ -6,7 +6,7 @@
   <p><em>基于 ImmortalWrt 稳定版，专为斐讯 N1 深度定制的旁路由固件</em></p>
 
   <a href="https://github.com/immortalwrt/immortalwrt"><img src="https://img.shields.io/badge/ImmortalWrt-25.12.2-blue.svg?style=flat-square" alt="ImmortalWrt"></a>
-  <a href="https://github.com/unifreq/openwrt_packit"><img src="https://img.shields.io/badge/Kernel-6.12.118_flippy-orange.svg?style=flat-square" alt="Kernel"></a>
+  <a href="https://github.com/unifreq/openwrt_packit"><img src="https://img.shields.io/badge/Kernel-6.12.119_flippy-orange.svg?style=flat-square" alt="Kernel"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-green.svg?style=flat-square" alt="License"></a>
 
   <br><br>
@@ -22,8 +22,8 @@
 | 📦 新构建版本 | 详情 | 🔑 登录信息 | 详情 |
 | :--- | :--- | :--- | :--- |
 | **系统** | ImmortalWrt 25.12.2 | **管理页面** | [http://192.168.2.253](http://192.168.2.253) |
-| **内核** | 6.12.118-flippy-95+o | **用户名** | `root` |
-| **主题** | Carbon 1.1.8-r1 | **密码** | *(空)* 首登后设置 |
+| **内核** | 6.12.119-flippy-95+o | **用户名** | `root` |
+| **主题** | Carbon 1.2.0-r1 | **密码** | *(空)* 首登后设置 |
 
 <br>
 
@@ -74,10 +74,10 @@
 
 1. 从 eMMC 启动进入系统后台。
 2. 导航至 **系统 → 备份与更新** 页面。
-3. 上传本项目新版本的 `.img.gz` 固件，校验通过后确认升级，等待设备自动重启。
+3. 上传本项目新版本的 `.img.gz` 固件，校验通过后确认升级。页面会显示当前进度，完成后设备自动重启。
 
 **配置保留策略**：
-默认勾选“保留软件和配置”。升级会保留 LAN 地址、密码等配置，并预先恢复额外安装的软件包。缺包或依赖不兼容时会停止升级。取消勾选后，请使用目标固件的默认地址重新连接并设置密码。新构建的默认地址为 `192.168.2.253`。两种升级方式都保留 `EMMC_SHARED` 中的个人文件。
+默认勾选“保留当前配置和登录密码”。勾选后，升级时会重新安装额外软件包。缺包或依赖不兼容时会停止升级。取消勾选，将使用新固件的默认配置，原登录密码和额外安装的软件包不会保留。请使用新固件的默认地址 `192.168.2.253` 重新连接并设置密码。固件升级会保留数据分区内的文件。
 
 <br>
 

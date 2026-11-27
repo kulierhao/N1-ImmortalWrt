@@ -13,7 +13,18 @@ function run(args) {
     });
 }
 
-function waitCheck(elapsed) {
+const phases = {
+    unpacking: () => _('Unpacking firmware…'),
+    validating: () => _('Checking image integrity, partition capacity and upgrade compatibility. Please wait…'),
+    preparing: () => _('Preparing settings and additional packages…'),
+    writing: () => _('Writing the new system…'),
+    verifying: () => _('Verifying the written system…'),
+    boot: () => _('Updating boot files…'),
+    finishing: () => _('Finishing the upgrade…'),
+    rebooting: () => _('Restarting the device…')
+};
+
+function waitCheck(elapsed, message) {
     const started = Date.now();
     const deadline = started + 15 * 60 * 1000;
     return new Promise(function(resolve, reject) {
@@ -21,6 +32,8 @@ function waitCheck(elapsed) {
             elapsed.textContent = String(Math.floor((Date.now() - started) / 1000));
             run(['status']).then(function(status) {
                 const lines = status.split('\n');
+                if (lines[0] === 'checking' && Object.hasOwn(phases, lines[1]))
+                    message.textContent = phases[lines[1]]();
                 if (lines[0] === 'checked')
                     return resolve(lines.slice(1));
                 if (lines[0] === 'failed')
@@ -43,28 +56,44 @@ function lanAddresses(value) {
 
 function monitor(keep, defaultAddress) {
     const host = keep ? window.location.host : defaultAddress;
+    const started = Date.now();
+    const step = E('p', { 'class': 'spinning' }, phases.validating());
+    const elapsed = E('span', {}, '0');
+    let polling = false;
     ui.showModal(_('Upgrading firmware…'), [
-        E('p', { 'class': 'spinning' }, _('Wait for the device to restart.')),
+        step,
+        E('p', {}, [_('Elapsed time'), ' ', elapsed, ' ', _('seconds')]),
         E('p', {}, keep
             ? _('Reconnect using your current management address.')
             : _('Reconnect using the default address listed in the firmware release notes.'))
     ]);
-    function reconnect() {
-        window.clearInterval(timer);
-        if (host)
-            window.setTimeout(function() { ui.awaitReconnect(host); }, 10000);
-    }
     const timer = window.setInterval(function() {
+        elapsed.textContent = String(Math.floor((Date.now() - started) / 1000));
+        if (polling)
+            return;
+        polling = true;
         run(['status']).then(function(status) {
-            const [state, ...log] = status.split('\n');
-            if (state === 'done') return reconnect();
-            if (state !== 'failed') return;
-            window.clearInterval(timer);
-            ui.showModal(_('Upgrade failed'), [
-                E('pre', { 'style': 'white-space:pre-wrap' }, log.join('\n')),
-                E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Close'))
-            ]);
-        }).catch(reconnect);
+            const [state, phase, ...log] = status.split('\n');
+            if (state === 'running' && Object.hasOwn(phases, phase))
+                step.textContent = phases[phase]();
+            if (state === 'done') {
+                step.textContent = phases.rebooting();
+                window.clearInterval(timer);
+                if (host)
+                    window.setTimeout(function() { ui.awaitReconnect(host); }, 10000);
+            }
+            if (state === 'failed') {
+                window.clearInterval(timer);
+                ui.showModal(_('Upgrade failed'), [
+                    E('pre', { 'style': 'white-space:pre-wrap' }, [phase, ...log].join('\n')),
+                    E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Close'))
+                ]);
+            }
+        }).catch(function() {
+            step.textContent = _('Connection interrupted. Checking upgrade status…');
+        }).finally(function() {
+            polling = false;
+        });
     }, 2000);
 }
 
@@ -73,6 +102,14 @@ return baseclass.extend({
 
     handleUpload: function() {
         const keep = E('input', { 'type': 'checkbox', 'checked': 'checked' });
+
+        function cancel(digest) {
+            ui.hideModal();
+            if (digest)
+                return run(['discard', '', digest]).catch(function(error) {
+                    ui.addNotification(null, E('p', {}, error.message));
+                });
+        }
 
         function showOptions(verifiedDigest) {
             const proceed = ui.createHandlerFn(null, function() {
@@ -83,12 +120,13 @@ return baseclass.extend({
                 });
                 return firmware.then(function() {
                     const elapsed = E('span', {}, '0');
+                    const step = E('p', { 'class': 'spinning' }, phases.validating());
                     ui.showModal(_('Checking firmware…'), [
-                        E('p', { 'class': 'spinning' },
-                            _('Checking image integrity, partition capacity and upgrade compatibility. Please wait…')),
+                        step,
                         E('p', {}, [_('Elapsed time'), ' ', elapsed, ' ', _('seconds')])
                     ]);
-                    return run(['check', mode]).then(function() { return waitCheck(elapsed); });
+                    const args = verifiedDigest ? ['check', mode, verifiedDigest] : ['check', mode];
+                    return run(args).then(function() { return waitCheck(elapsed, step); });
                 }).then(function(info) {
                     if (verifiedDigest && info[2] !== verifiedDigest)
                         throw new Error(_('The firmware file has changed. Upload it again.'));
@@ -104,7 +142,8 @@ return baseclass.extend({
 
                     content.push(E('p', {}, _('Do not disconnect power. Keep a bootable USB drive for recovery.')),
                         E('div', { 'class': 'right' }, [
-                            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')), ' ',
+                            E('button', { 'class': 'cbi-button', 'click': function() { return cancel(info[2]); } },
+                                _('Cancel')), ' ',
                             E('button', { 'class': 'cbi-button', 'click': function() { showOptions(info[2]); } },
                                 _('Change upgrade mode')), ' ',
                             E('button', {
@@ -127,9 +166,11 @@ return baseclass.extend({
 
             ui.showModal(_('Firmware upgrade options'), [
                 E('p', {}, E('label', {}, [keep, ' ', _('Keep packages and settings')])),
-                E('p', {}, _('Personal files on the shared partition are preserved in both modes.')),
+                E('p', {}, _('Additional packages are reinstalled during the upgrade when selected.')),
+                E('p', {}, _('If cleared, use the new firmware defaults without keeping the current password or additional packages.')),
                 E('div', { 'class': 'right' }, [
-                    E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')), ' ',
+                    E('button', { 'class': 'cbi-button', 'click': function() { return cancel(verifiedDigest); } },
+                        _('Cancel')), ' ',
                     E('button', { 'class': 'btn cbi-button-action', 'click': proceed },
                         verifiedDigest ? _('Check again') : _('Upload firmware'))
                 ])

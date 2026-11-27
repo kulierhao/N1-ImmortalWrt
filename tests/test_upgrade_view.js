@@ -20,6 +20,7 @@ async function test(keep, fail, targetAddress, expectedHost, { change = false, r
     let now = 10000;
     let checks = 0;
     let statusPolls = 0;
+    let upgradePolls = 0;
     let poll;
     let extensions = 0;
     const baseclass = { extend: members => { extensions++; return members; } };
@@ -44,7 +45,10 @@ async function test(keep, fail, targetAddress, expectedHost, { change = false, r
         if (args[0] === 'check') { checks++; statusPolls = 0; }
         if (args[0] === 'prepare') return { code: 0, stdout: '/mnt/mmcblk2p4/.n1-upgrade/firmware.img.gz' };
         if (args[0] === 'status') {
-            if (calls.some(args => args[0] === 'start')) return { code: 0, stdout: 'done' };
+            if (calls.some(args => args[0] === 'start')) {
+                const state = ['running\npreparing', 'running\nwriting', 'running\nboot', 'done'];
+                return { code: 0, stdout: state[upgradePolls++] };
+            }
             if (statusPolls++ === 0) return { code: 0, stdout: 'checking' };
             const digest = replaced && checks > 1 ? 'c' : 'b';
             return { code: 0, stdout: ['checked', '25.12.2', 'a'.repeat(40), digest.repeat(64),
@@ -95,7 +99,8 @@ async function test(keep, fail, targetAddress, expectedHost, { change = false, r
         inputs[inputs.length - 1].checked = keep;
         await button(modal, 'Check again').attrs.click();
         assert.equal(uploads, 1, 'Changing the mode must reuse the already uploaded file');
-        assert.equal(calls.filter(args => args[0] === 'check').at(-1)[1], keep ? 'keep' : 'clean');
+        assert.deepEqual(calls.filter(args => args[0] === 'check').at(-1),
+            ['check', keep ? 'keep' : 'clean', 'b'.repeat(64)]);
         assert(!calls.some(args => args[0] === 'start'));
         if (replaced) {
             assert.equal(modal, null);
@@ -116,8 +121,13 @@ async function test(keep, fail, targetAddress, expectedHost, { change = false, r
     assert.doesNotMatch(JSON.stringify(modal.children), /\b(?:\d{1,3}\.){3}\d{1,3}\b/);
     if (!keep)
         assert.match(JSON.stringify(modal.children), /default address listed in the firmware release notes/);
-    poll();
-    await new Promise(setImmediate);
+    for (const phase of ['Preparing settings and additional packages…',
+        'Writing the new system…', 'Updating boot files…', 'Restarting the device…']) {
+        assert.equal(reconnects.length, 0, 'Do not reconnect before reboot');
+        poll();
+        await new Promise(setImmediate);
+        assert.equal(modal.children[0].textContent, phase);
+    }
     assert.deepEqual(reconnects, expectedHost ? [expectedHost] : []);
 }
 

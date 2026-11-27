@@ -10,6 +10,15 @@ image_root=''
 image_boot=''
 root_mounted=0
 die() { echo "$*" >&2; exit 1; }
+
+set_phase() {
+    printf '%s\n' "$1" >"$stage/phase"
+    printf '[%s] %s\n' "$(date '+%F %T')" "$1" >&2
+}
+
+file_stamp() {
+    LC_ALL=C stat -c '%d:%i:%s:%y:%z' -- "$1"
+}
 layout() {
     [[ $(id -u) == 0 ]] || die '需要 root 权限'
     [[ $(tr -d '\0' </proc/device-tree/model) == 'Phicomm N1' ]] || die '设备不是斐讯 N1'
@@ -65,8 +74,8 @@ close_image() {
     fi
 }
 
-open_image() {
-    local bytes size free attempt
+expand_image() {
+    local bytes size free
     size=$(stat -c %s "$upload")
     [[ $size -gt 18 ]] || die '固件文件不完整'
     # The generated N1 image is below 2 GiB. ISIZE plus RLIMIT_FSIZE bounds
@@ -79,6 +88,10 @@ open_image() {
     [[ $free -gt $((bytes+268435456)) ]] || die '共享分区空间不足，请先清理文件'
     (ulimit -c 0; ulimit -f "$((bytes/1024+1))"; gzip -dc "$upload" >"$stage/image.img") || die '固件解压或完整性检查失败'
     [[ $(stat -c %s "$stage/image.img") == "$bytes" ]] || die '固件解压大小不匹配'
+}
+
+mount_image() {
+    local attempt
     image_loop=$(losetup --read-only --partscan --find --show "$stage/image.img")
     [[ "$image_loop" =~ ^/dev/loop[0-9]+$ ]] || die '无法创建只读镜像设备'
     for attempt in 1 2 3 4 5; do
@@ -110,7 +123,7 @@ check_release_transition() {
 }
 
 validate_payload() {
-    local name rootbytes bootbytes targetbytes bootfree free current_release
+    local name current_release
     local identity=$image_root/etc/n1-build/identity.json
     [[ -f "$identity" && ! -L "$identity" ]] || die '固件缺少项目来源信息'
     [[ $(jsonfilter -i "$identity" -e '@.project') == spadesv/N1-ImmortalWrt &&
@@ -134,9 +147,12 @@ validate_payload() {
         tar -tzf "$payload/$name.tar.gz" >"$stage/$name.list"
         ! grep -Eq '(^/|(^|/)\.\.(/|$))' "$stage/$name.list" || die '系统包路径不安全'
     done
-    [[ $(tar -xOzf "$payload/rootfs.tar.gz" etc/n1-build/upgrade-abi) == 1 ]] || die '系统包的配置格式不匹配'
-    [[ $(tar -xOzf "$payload/rootfs.tar.gz" etc/n1-build/source-commit) == "$commit" ]] || die '系统包的来源版本不匹配'
-    [[ $(tar -xOzf "$payload/rootfs.tar.gz" etc/openwrt_release |
+    for name in etc/n1-build/upgrade-abi etc/n1-build/source-commit etc/openwrt_release; do
+        [[ $(grep -Fxc "$name" "$stage/rootfs.list" || true) == 1 ]] || die '系统包的版本文件缺失或重复'
+    done
+    [[ $(tar --occurrence=1 -xOzf "$payload/rootfs.tar.gz" etc/n1-build/upgrade-abi) == 1 ]] || die '系统包的配置格式不匹配'
+    [[ $(tar --occurrence=1 -xOzf "$payload/rootfs.tar.gz" etc/n1-build/source-commit) == "$commit" ]] || die '系统包的来源版本不匹配'
+    [[ $(tar --occurrence=1 -xOzf "$payload/rootfs.tar.gz" etc/openwrt_release |
           sed -n "s/^DISTRIB_RELEASE='\([0-9.]*\)'$/\1/p") == "$version" ]] ||
         die '系统包的固件版本不匹配'
     for name in zImage uInitrd dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb boot-emmc.ini boot-emmc.cmd boot-emmc.scr uEnv.txt; do
@@ -144,6 +160,11 @@ validate_payload() {
     done
     rootbytes=$(tar -tvzf "$payload/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
     bootbytes=$(tar -tvzf "$payload/boot.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+    check_capacity
+}
+
+check_capacity() {
+    local targetbytes bootfree free
     targetbytes=$(lsblk -bdn -o SIZE "$target")
     bootfree=$(df -Pk /boot | awk 'NR==2 {printf "%.0f",$2*1024}')
     [[ $targetbytes -gt $((rootbytes+268435456)) && $bootfree -gt $((bootbytes+8388608)) ]] || die '目标分区容量不足'
@@ -152,14 +173,51 @@ validate_payload() {
 }
 
 inspect() {
-    local expected=${1:-}
+    local expected=${1:-} upload_stamp
     [[ -f "$upload" && ! -L "$upload" ]] || die '请先上传固件'
+    rm -f "$stage/image-cache"
+    upload_stamp=$(file_stamp "$upload")
     digest=$(sha256sum "$upload" | awk '{print $1}')
     [[ -z "$expected" || "$expected" == "$digest" ]] || die '文件在校验后发生变化，请重新上传'
-    open_image
+    set_phase unpacking
+    expand_image
+    mount_image
+    set_phase validating
     validate_payload
-    [[ $(sha256sum "$upload" | awk '{print $1}') == "$digest" ]] || die '上传文件发生变化，请重新校验'
-    printf '%s\n' "$digest" >"$stage/verified"
+    [[ $(file_stamp "$upload") == "$upload_stamp" ]] || die '上传文件发生变化，请重新校验'
+    printf '%s\n' "$digest" "$upload_stamp" "$(file_stamp "$stage/image.img")" \
+        "$(cat /proc/sys/kernel/random/boot_id)" "$version" "$commit" "$rootbytes" "$bootbytes" >"$stage/image-cache"
+}
+
+reuse_image() {
+    local expected=$1
+    local -a cache=()
+    [[ -f "$stage/image-cache" && -f "$stage/image.img" && ! -L "$stage/image.img" &&
+       -f "$upload" && ! -L "$upload" ]] || die '校验结果已失效，请重新上传固件'
+    mapfile -t cache <"$stage/image-cache"
+    [[ ${#cache[@]} == 8 && ${cache[0]} == "$expected" &&
+       ${cache[1]} == "$(file_stamp "$upload")" &&
+       ${cache[2]} == "$(file_stamp "$stage/image.img")" &&
+       ${cache[3]} == "$(cat /proc/sys/kernel/random/boot_id)" &&
+       ${cache[6]} =~ ^[0-9]+$ && ${cache[7]} =~ ^[0-9]+$ ]] || die '校验结果已失效，请重新上传固件'
+    set_phase validating
+    digest=$(sha256sum "$upload" | awk '{print $1}')
+    [[ "$digest" == "$expected" && ${cache[1]} == "$(file_stamp "$upload")" ]] ||
+        die '文件在校验后发生变化，请重新上传'
+    version=${cache[4]}; commit=${cache[5]}
+    rootbytes=${cache[6]}; bootbytes=${cache[7]}
+    check_capacity
+    mount_image
+    [[ ${cache[2]} == "$(file_stamp "$stage/image.img")" ]] || die '暂存镜像已变化，请重新上传固件'
+}
+
+check_software() {
+    package_count=0
+    [[ "$1" == keep ]] || return 0
+    . /usr/libexec/n1/packages.sh
+    n1_check_carbon_transition / "$image_root"
+    n1_list_extra_packages / "$image_root" >"$stage/packages.list"
+    package_count=$(wc -l <"$stage/packages.list")
 }
 
 prepare_software() {
@@ -170,7 +228,7 @@ prepare_software() {
         # Preflight before formatting the inactive rootfs. Fail closed if the
         # current independently updated Carbon is newer than this image.
         n1_check_carbon_transition / "$image_root"
-        n1_prepare_packages / "$image_root" "$stage"
+        n1_prepare_packages / "$image_root" "$stage" "$rootbytes"
     fi
     if [[ -n "$prepared_root" ]]; then
         local bytes capacity
@@ -266,7 +324,7 @@ preserve() {
     if [[ -n "$prepared_root" ]]; then
         bytes=$(du -sk "$prepared_root"/{root,etc,bin,sbin,lib,opt,usr,www} | awk '{s+=$1} END {printf "%.0f",s*1024}')
     else
-        bytes=$(tar -tvzf "$payload/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+        bytes=$rootbytes
     fi
     config_bytes=$(tar -tvzf "$stage/settings.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
     capacity=$(lsblk -bdn -o SIZE "$target")
@@ -283,9 +341,11 @@ install() {
     local keep=$1 expected=$2 mp=$stage/new-root bootbackup=$stage/boot-backup
     local active_theme
     [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
-    inspect "$expected"
+    reuse_image "$expected"
+    set_phase preparing
     prepare_software "$keep"
     [[ "$keep" != keep ]] || preserve
+    set_phase writing
     rm -rf "$bootbackup"; mkdir "$bootbackup"
     tar -cpf "$bootbackup/boot.tar" -C /boot .
     echo "$root" >"$bootbackup/root-device"
@@ -308,6 +368,7 @@ install() {
     else
         tar -xzpf "$payload/rootfs.tar.gz" -C "$mp"
     fi
+    set_phase verifying
     (cd "$mp"; sha256sum -c "$payload/system-files.sha256" >&2)
     mkdir -p "$mp"/{.snapshots,.reserved,boot,dev,mnt,overlay,proc,rom,run,sys,tmp/lock}
     chmod 1777 "$mp/tmp"
@@ -365,6 +426,7 @@ EOF
     btrfs device stats -c "$mp"
     umount "$mp"
     root_mounted=0
+    set_phase boot
     # Stage and verify the complete boot tree before touching the shared BOOT.
     rm -rf "$stage/new-boot"; mkdir "$stage/new-boot"
     tar -xzpf "$payload/boot.tar.gz" -C "$stage/new-boot"
@@ -380,7 +442,7 @@ EOF
     sed -i -E "s/UUID=[^ ]+/UUID=$uuid/g" "$stage/new-boot/uEnv.txt"
     [[ ! -f "$stage/new-boot/extlinux/extlinux.conf" ]] || sed -i -E "s/UUID=[^ ]+/UUID=$uuid/g" "$stage/new-boot/extlinux/extlinux.conf"
     grep -q "root=UUID=$uuid" "$stage/new-boot/uEnv.txt"
-    (cd "$stage/new-boot"; find . -type f -exec sha256sum {} \;) >"$stage/copied-boot.sha256"
+    (cd "$stage/new-boot"; find . -type f -exec sha256sum {} +) >"$stage/copied-boot.sha256"
     close_image || die '镜像设备卸载失败，已停止更新启动分区'
     # Shared FAT boot is not transactional. Keep a full backup on p4 and
     # restore it on a reported copy error; power loss still requires USB rescue.
@@ -392,12 +454,13 @@ EOF
         sync
         die '启动文件更新失败，已尝试恢复原启动文件；请勿强制断电'
     fi
+    set_phase finishing
     rm -f "$stage/settings.tar.gz" "$stage/root.shadow"
     rm -rf "$stage/new-boot" "$stage/prepared-root"
-    rm -f "$upload" "$stage/image.img" "$stage/verified" "$stage/rootfs.list" "$stage/boot.list"
-    echo done >"$stage/state"
-    rmdir "$lock"
+    rm -f "$upload" "$stage/image.img" "$stage/image-cache" "$stage/rootfs.list" "$stage/boot.list"
     sync
+    set_phase rebooting
+    echo done >"$stage/state"
     sleep 3
     /sbin/reboot
 }
@@ -410,7 +473,9 @@ finish() {
     fi
     # Never erase the backing file of a loop device that might still be mounted.
     if close_image; then
-        rm -f -- "$stage/image.img" || cleanup_ok=0
+        if [[ $result != 0 || ${retain_image:-0} != 1 ]]; then
+            rm -f -- "$stage/image.img" "$stage/image-cache" || cleanup_ok=0
+        fi
     else
         cleanup_ok=0
     fi
@@ -433,27 +498,43 @@ main() {
     layout "$action"
     case "$action" in
         prepare)
-            [[ ! -d "$lock" ]] || die '已有升级任务，请等待或检查日志'
+            mkdir "$lock" 2>/dev/null || die '已有升级任务，请等待或检查日志'
+            trap 'rmdir "$lock"' EXIT
+            rm -f "$stage/image.img" "$stage/image-cache"
+            echo idle >"$stage/state"
             [[ $(df -Pk "$stage" | awk 'NR==2 {print $4}') -gt 786432 ]] || die '共享分区空间不足，请先清理文件'
             echo "$upload"
+            ;;
+        discard)
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die '固件校验值无效'
+            mkdir "$lock" 2>/dev/null || die '已有升级任务'
+            trap 'rmdir "$lock"' EXIT
+            if [[ $(cat "$stage/state") == checked && $(sed -n '1p' "$stage/image-cache") == "$expected" ]]; then
+                rm -f "$upload" "$stage/image.img" "$stage/image-cache"
+                echo idle >"$stage/state"
+            fi
             ;;
         check)
             [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
             mkdir "$lock" 2>/dev/null || die '已有升级任务'
+            printf '%s\n' validating >"$stage/phase"
             echo checking >"$stage/state"
-            (trap '' HUP; exec "$0" check-worker "$keep") >"$stage/upgrade.log" 2>&1 </dev/null &
+            (trap '' HUP; exec "$0" check-worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
             echo '正在校验'
             ;;
         check-worker)
             trap finish EXIT
             rm -rf "$stage/prepared-root"
-            inspect
-            prepare_software "$keep"
-            [[ "$keep" != keep ]] || preserve
+            if [[ -n "$expected" ]]; then
+                reuse_image "$expected"
+            else
+                inspect
+            fi
+            check_software "$keep"
             local default_ip=''
             if [[ "$keep" == clean ]]; then
                 # Older images declared this address directly in their preset.
-                default_ip=$(tar -xOzf "$payload/rootfs.tar.gz" \
+                default_ip=$(tar --occurrence=1 -xOzf "$payload/rootfs.tar.gz" \
                     etc/n1-build/build.env etc/uci-defaults/zz-spadesv-n1 2>/dev/null |
                     sed -nE -e 's/^N1_DEFAULT_LAN_IP=([0-9.]+)$/\1/p' \
                         -e "s/^set network\.lan\.ipaddr='([0-9.]+)'$/\1/p" |
@@ -462,13 +543,18 @@ main() {
             printf '%s\n' "$version" "$commit" "$digest" "$package_count" "$default_ip" >"$stage/info"
             printf '%s\n' "$keep" >"$stage/check-mode"
             close_image || die '镜像设备卸载失败'
+            retain_image=1
             echo checked >"$stage/state"
             ;;
         start)
             [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
-            [[ "$expected" =~ ^[0-9a-f]{64}$ && $(cat "$stage/verified") == "$expected" &&
-               $(cat "$stage/state") == checked && $(cat "$stage/check-mode") == "$keep" ]] || die '请先上传并校验固件'
             mkdir "$lock" 2>/dev/null || die '已有升级任务'
+            if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || $(sed -n '1p' "$stage/image-cache") != "$expected" ||
+                  $(cat "$stage/state") != checked || $(cat "$stage/check-mode") != "$keep" ]]; then
+                rmdir "$lock"
+                die '请先上传并校验固件'
+            fi
+            printf '%s\n' validating >"$stage/phase"
             echo running >"$stage/state"
             (trap '' HUP; exec "$0" worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
             echo '已开始升级'
@@ -481,8 +567,15 @@ main() {
         status)
             local state
             state=$(cat "$stage/state" 2>/dev/null || echo idle)
+            if [[ "$state" == checked && -d "$lock" ]]; then
+                state=checking
+            fi
             echo "$state"
-            if [[ "$state" == checked ]]; then cat "$stage/info"; else tail -n 20 "$stage/upgrade.log" 2>/dev/null || true; fi
+            case "$state" in
+                checked) cat "$stage/info" ;;
+                checking|running) cat "$stage/phase" ;;
+                failed) tail -n 20 "$stage/upgrade.log" 2>/dev/null || true ;;
+            esac
             ;;
         *) die '不支持的操作' ;;
     esac

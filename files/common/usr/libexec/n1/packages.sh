@@ -68,20 +68,17 @@ n1_check_carbon_transition() {
     esac
 }
 
-n1_prepare_packages() {
-    local live=$1 image=$2 work=$3 line name file size free i
-    local root=$work/prepared-root
-    local -a names=() versions=() pins=() requests=()
+n1_list_extra_packages() {
+    local live=$1 image=$2 line name base_names
     local -A base=()
     local retiring_bundled_argon=0
-    prepared_root=''
-    package_count=0
     [[ -f "$live/etc/apk/world" && -f "$image/etc/apk/world" ]] || die '软件包清单缺失，不能保留软件升级'
-    n1_package_names "$image/etc/apk/world" >"$work/base-names"
-    while IFS= read -r name; do base[$name]=1; done <"$work/base-names"
-    n1_package_names "$live/etc/apk/world" >"$work/current-names"
+    base_names=$(n1_package_names "$image/etc/apk/world")
+    n1_package_names "$live/etc/apk/world" >/dev/null
+    while IFS= read -r name; do
+        [[ -z "$name" ]] || base[$name]=1
+    done <<<"$base_names"
     # Retire only themes bundled by our former Argon-based firmware.
-    # Do not silently discard manually added themes on Carbon-based releases.
     if [[ -f "$live/etc/n1-build/build.env" ]] &&
        grep -q '^ARGON_VERSION=' "$live/etc/n1-build/build.env" &&
        [[ ${base[luci-theme-carbon]:-0} == 1 ]]; then
@@ -97,15 +94,24 @@ n1_prepare_packages() {
                 luci-theme-argon|luci-i18n-argon-config-zh-cn) continue ;;
             esac
         fi
-        requests+=("$line")
+        printf '%s\n' "$line"
     done <"$live/etc/apk/world"
-    printf '%s\n' "${requests[@]}" >"$work/packages.list"
+}
+
+n1_prepare_packages() {
+    local live=$1 image=$2 work=$3 size=${4:-} name file free i
+    local root=$work/prepared-root
+    local -a names=() versions=() pins=() requests=()
+    prepared_root=''
+    package_count=0
+    n1_list_extra_packages "$live" "$image" >"$work/packages.list"
+    mapfile -t requests <"$work/packages.list"
     [[ ${#requests[@]} -gt 0 ]] || return 0
     package_count=${#requests[@]}
     echo "正在准备恢复 $package_count 个额外软件包及其依赖 ..."
     rm -rf "$root"
     sync
-    size=$(tar -tvzf "$image/.factory/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
+    [[ -n "$size" ]] || size=$(tar -tvzf "$image/.factory/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
     free=$(df -Pk "$work" | awk 'NR==2 {printf "%.0f",$4*1024}')
     [[ $free -gt $((size+268435456)) ]] || die '空间不足以预装软件，尚未写入 eMMC 系统分区'
     mkdir -p "$root"

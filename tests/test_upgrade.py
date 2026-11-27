@@ -96,6 +96,9 @@ with tempfile.TemporaryDirectory() as temporary:
     mounts_helper.write_text((PROJECT / 'files/common/usr/libexec/n1/mounts.sh').read_text().replace('/proc/self/mountinfo', str(mountinfo)))
     source = source.replace('source /usr/libexec/n1/mounts.sh', 'source "' + str(mounts_helper) + '"')
     source = source.replace('/proc/self/mountinfo', str(mountinfo))
+    boot_id = work / 'boot-id'
+    boot_id.write_text('boot-id-1\n')
+    source = source.replace('/proc/sys/kernel/random/boot_id', str(boot_id))
     helper.write_text(source)
     binary = work / 'bin'
     binary.mkdir()
@@ -149,8 +152,7 @@ umount() { [[ "$1" == "$stage/"* ]]; }
     rootfiles[preset_path] = (PROJECT / 'files/common' / preset_path).read_text()
     check_worker = '''
 layout() { lock=$stage/lock; mkdir "$lock"; }
-prepare_software() { package_count=0; }
-preserve() { :; }
+check_software() { package_count=0; }
 '''
     for mode, address in [('clean', '192.168.2.253'), ('keep', '')]:
         reset()
@@ -163,6 +165,28 @@ preserve() { :; }
     result = run(check_worker + 'main check-worker clean')
     assert result.returncode == 0, result.stderr
     assert (stage / 'info').read_text().splitlines()[4] == '192.168.2.2'
+    assert run('expand_image() { return 91; }; reuse_image "$3"; close_image', checksum(upload)).returncode == 0
+    result = run(check_worker + 'expand_image() { return 91; }; main check-worker keep "$3"', checksum(upload))
+    assert result.returncode == 0, result.stderr
+    assert (stage / 'check-mode').read_text().strip() == 'keep'
+    result = run('lsblk() { echo 1024; }; reuse_image "$3"', checksum(upload))
+    assert result.returncode != 0, 'Reuse must recheck target capacity'
+    boot_id.write_text('boot-id-2\n')
+    assert run('reuse_image "$3"', checksum(upload)).returncode != 0, 'Reboot invalidates staged image'
+    boot_id.write_text('boot-id-1\n')
+    write(stage / 'image.img', 'modified staged image')
+    assert run('reuse_image "$3"', checksum(upload)).returncode != 0
+    assert run('inspect "$3"; close_image', checksum(upload)).returncode == 0
+    old_digest = checksum(upload)
+    upload.write_bytes(upload.read_bytes() + b'replacement')
+    assert run('reuse_image "$3"', old_digest).returncode != 0
+    reset()
+    assert run(check_worker + 'main check-worker clean').returncode == 0
+    discard = 'layout() { lock=$stage/lock; }; main discard "" '
+    assert run(discard + '"$3"', '0' * 64).returncode == 0
+    assert (stage / 'image.img').exists(), 'Discard must match the checked firmware'
+    assert run(discard + '"$3"', checksum(upload)).returncode == 0
+    assert not upload.exists() and not (stage / 'image.img').exists()
     rootfiles[build_env_path] = (PROJECT / 'config/common.env').read_text()
     rootfiles[preset_path] = (PROJECT / 'files/common' / preset_path).read_text()
     # Stable 25.12.2 -> 25.12.3 is accepted when the N1 config ABI remains
@@ -332,6 +356,9 @@ elif [[ "$mode" == keep-package ]]; then
         . "''' + str(PROJECT / 'files/common/usr/libexec/n1/packages.sh') + r'''"
     }
 fi
+inspect "$3"
+close_image
+expand_image() { return 91; }
 if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; else install clean "$3"; fi
 '''
         (stage / 'calls').unlink(missing_ok=True)
@@ -352,6 +379,9 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             assert (installed / 'etc/n1-build/source-commit').read_text() == COMMIT + '\n'
             assert (installed / 'etc/n1-build/build-revision').read_text() == 'r11 · aaaaaaa\n'
             assert 'reboot' in calls
+            phases = ('validating', 'preparing', 'writing', 'verifying', 'boot', 'finishing', 'rebooting')
+            assert tuple(line.split('] ', 1)[1] for line in result.stderr.splitlines()
+                         if re.match(r'^\[\d{4}-', line))[-7:] == phases
             assert (live_boot / 'boot.ini').read_text() == 'fixture'
             assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
             if mode.startswith('keep'):
