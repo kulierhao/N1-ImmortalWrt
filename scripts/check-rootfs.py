@@ -50,6 +50,7 @@ required = [
     'www/luci-static/resources/view/ttyd/term.js', 'bin/coremark', 'etc/coremark.sh',
     'sbin/cpuinfo', 'usr/share/rpcd/ucode/luci',
     'www/luci-static/resources/view/status/include/10_system.js',
+    'usr/share/ucode/luci/template/header.ut',
     'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
     'etc/init.d/n1-hardware', 'usr/sbin/n1-install', 'usr/sbin/emmc',
     'usr/share/luci/menu.d/n1-poweroff.json', 'usr/share/rpcd/acl.d/n1-poweroff.json',
@@ -86,6 +87,14 @@ if first_run.is_file():
     assert 'docker' not in first_run.read_text(errors='replace').lower()
     assert 'adguard' not in first_run.read_text(errors='replace').lower()
 # One stock LuCI menu; all three actions use the N1 maintenance backend.
+revision = (root / 'etc/n1-build/build-revision').read_text().strip().replace(' · ', '-')
+header = (root / 'usr/share/ucode/luci/template/header.ut').read_text()
+assert re.search(r'/luci\.js\?v=[^"\n]+-n1-' + re.escape(revision) + r'">', header), \
+    'LuCI resource version must include this firmware build'
+upgrade_path = 'www/luci-static/resources/n1/upgrade.js'
+project = Path(__file__).resolve().parents[1]
+assert (root / upgrade_path).read_bytes() == (project / 'files/common' / upgrade_path).read_bytes(), \
+    'The packaged upgrade view must match the project source'
 native_flash = (root / 'www/luci-static/resources/view/system/flash.js').read_text()
 assert "L.bind(n1Upgrade.handleUpload, n1Upgrade)" in native_flash
 assert "/usr/libexec/n1/backup" in native_flash

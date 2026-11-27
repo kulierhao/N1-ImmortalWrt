@@ -140,23 +140,22 @@ return baseclass.extend({
                     if (retain && Number(info[3]) > 0)
                         content.push(E('p', {}, [_('Extra packages to reinstall'), ' ', info[3]]));
 
-                    content.push(E('p', {}, _('Do not disconnect power. Keep a bootable USB drive for recovery.')),
-                        E('div', { 'class': 'right' }, [
-                            E('button', { 'class': 'cbi-button', 'click': function() { return cancel(info[2]); } },
-                                _('Cancel')), ' ',
-                            E('button', { 'class': 'cbi-button', 'click': function() { showOptions(info[2]); } },
-                                _('Change upgrade mode')), ' ',
-                            E('button', {
-                                'class': 'cbi-button cbi-button-negative',
-                                'click': ui.createHandlerFn(null, function() {
-                                    return run(['start', mode, info[2]])
-                                        .then(function() { monitor(retain, lanAddresses(info[4])[0]); })
-                                        .catch(function(error) {
-                                            ui.addNotification(null, E('p', {}, error?.message || String(error)));
-                                        });
-                                })
-                            }, _('Upgrade firmware'))
-                        ]));
+                    content.push(E('div', { 'class': 'right' }, [
+                        E('button', { 'class': 'cbi-button', 'click': function() { return cancel(info[2]); } },
+                            _('Cancel')), ' ',
+                        E('button', { 'class': 'cbi-button', 'click': function() { showOptions(info[2]); } },
+                            _('Change upgrade mode')), ' ',
+                        E('button', {
+                            'class': 'cbi-button cbi-button-negative',
+                            'click': ui.createHandlerFn(null, function() {
+                                return run(['start', mode, info[2]])
+                                    .then(function() { monitor(retain, lanAddresses(info[4])[0]); })
+                                    .catch(function(error) {
+                                        ui.addNotification(null, E('p', {}, error?.message || String(error)));
+                                    });
+                            })
+                        }, _('Upgrade firmware'))
+                    ]));
                     ui.showModal(_('Confirm upgrade'), content);
                 }).catch(function(error) {
                     ui.hideModal();

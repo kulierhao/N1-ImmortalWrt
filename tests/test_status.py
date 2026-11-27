@@ -32,6 +32,11 @@ for number, attempt, commit in [('0', '1', source), ('10', '', source),
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);path=root/'www/luci-static/resources/view/status/include/10_system.js'
     path.parent.mkdir(parents=True);(root/'etc/n1-build').mkdir(parents=True)
+    header = root/'usr/share/ucode/luci/template/header.ut'
+    header.parent.mkdir(parents=True)
+    template = ('{% include(`themes/${theme}/header`); %}\n'
+                '<script src="{{ resource }}/luci.js?v=26.298.29275~c84adb9-{{ pkgs_update_time }}"></script>\n')
+    header.write_text(template)
     original="var fields = [\n    _('Firmware Version'), boardinfo.release,\n    _('Kernel Version'), boardinfo.kernel,\n    _('Local Time'), systeminfo.localtime,\n    _('CPU usage (%)'), cpuusage.cpuusage\n];\n"
     (root/'etc/n1-build/source-commit').write_text(source + '\n')
     path.write_text(original)
@@ -43,12 +48,28 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.count("'SpadesV'")==1
     assert ' (r10.2 · 09ffd36)' in result
     assert (root/'etc/n1-build/build-revision').read_text() == 'r10.2 · 09ffd36\n'
+    assert header.read_text() == template.replace('"></script>', '-n1-r10.2-09ffd36"></script>')
+    # LuCI uses the version of luci.js on every L.require() request. A cached
+    # copy of n1/upgrade.js from the same LuCI package must miss after a reflash.
+    def module_url(code, module):
+        version = code.split('luci.js?v=', 1)[1].split('"', 1)[0]
+        return '/luci-static/resources/' + module + '.js?v=' + version.replace('{{ pkgs_update_time }}', '100')
+    next_header = m.version_luci_header(template, 'r11 · 09ffd36')
+    for module in ('n1/upgrade', 'view/system/flash'):
+        assert len({module_url(code, module) for code in (template, header.read_text(), next_header)}) == 3
     assert 'style:' not in result and 'class:' not in result
     blob=(root/'usr/lib/lua/luci/i18n/n1.zh-cn.lmo').read_bytes()
     offset=struct.unpack('>I',blob[-4:])[0]
     entries=[struct.unpack('>IIII',blob[i:i+16]) for i in range(offset,len(blob)-4,16)]
     key,plural,start,length=next(e for e in entries if e[0]==m.sfh(b'Firmware Maintainer'))
     assert plural==1 and blob[start:start+length].decode()=='固件维护'
+    messages = {key: blob[start:start+length].decode() for key, _, start, length in entries}
+    assert messages[m.sfh(b'Version')] == '版本'
+    assert messages[m.sfh(b'Additional packages are reinstalled during the upgrade when selected.')] == \
+        '勾选后，升级时会重新安装额外软件包。'
+    assert messages[m.sfh(b'If cleared, use the new firmware defaults without keeping the current password or additional packages.')] == \
+        '取消勾选，将使用新固件的默认配置，原登录密码和额外安装的软件包不会保留。'
+    assert m.sfh(b'Do not disconnect power. Keep a bootable USB drive for recovery.') not in messages
     assert "href: 'https://github.com/spadesv/N1-ImmortalWrt'" in result
     assert "rel: 'noopener noreferrer'" in result
     javascript = """
@@ -68,4 +89,4 @@ assert.equal(fields[5].children[1], ' (r10.2 · 09ffd36)');
 assert.equal(fields[6], 'Local Time');
 """
     subprocess.run(['node', '-'], input=javascript, text=True, check=True)
-print('Native row placement and standard LuCI translation catalog checks passed.')
+print('Native row placement, build-specific LuCI asset URLs, and compiled Chinese catalog checks passed.')

@@ -7,10 +7,46 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,
     '../files/common/www/luci-static/resources/n1/upgrade.js'), 'utf8');
 const translations = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/i18n/zh-cn.json'), 'utf8'));
+const messages = { Cancel: '取消', Close: '关闭', ...translations };
+
+function translate(text) {
+    assert(Object.hasOwn(messages, text), 'Missing Chinese translation for ' + text);
+    return messages[text];
+}
+
+function textOf(node) {
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    if (typeof node === 'string') return node;
+    return node ? (node.textContent ?? textOf(node.children)) : '';
+}
+
+function assertOptions(modal) {
+    assert.equal(modal.title, '固件升级选项');
+    assert.deepEqual(modal.children.slice(0, -1).map(node => textOf(node).trim()), [
+        '保留当前配置和登录密码',
+        '勾选后，升级时会重新安装额外软件包。',
+        '取消勾选，将使用新固件的默认配置，原登录密码和额外安装的软件包不会保留。'
+    ]);
+}
+
+function assertConfirmation(modal, keep, extras, digest = 'b'.repeat(64)) {
+    assert.equal(modal.title, '确认升级');
+    const rows = [
+        '升级方式 ' + (keep ? '保留当前配置和登录密码，并重新安装额外软件包。' :
+            '使用新固件的默认配置，原登录密码和额外安装的软件包不会保留。'),
+        '版本: 25.12.2',
+        'SHA256: ' + digest
+    ];
+    if (keep && Number(extras) > 0)
+        rows.push('需重新安装的额外软件包 ' + extras);
+    assert.deepEqual(modal.children.slice(0, -1).map(textOf), rows);
+}
+
 assert.match(source, /'require baseclass';/);
 assert.match(translations['Checking image integrity, partition capacity and upgrade compatibility. Please wait…'], /请稍候/);
 
-async function test(keep, fail, targetAddress, expectedHost, { change = false, replaced = false, extras = '0' } = {}) {
+async function test(keep, fail, targetAddress, expectedHost,
+    { change = false, replaced = false, extras = '0', writeFailure = false } = {}) {
     const calls = [];
     const inputs = [];
     const reconnects = [];
@@ -41,15 +77,20 @@ async function test(keep, fail, targetAddress, expectedHost, { change = false, r
     const api = { exec: async (command, args) => {
         assert.equal(command, '/usr/libexec/n1/upgrade');
         calls.push(args);
-        if (fail && args[0] === 'check') return { code: 1, stderr: 'invalid image' };
+        if (fail && args[0] === 'check') return { code: 1, stderr: '固件校验失败' };
         if (args[0] === 'check') { checks++; statusPolls = 0; }
         if (args[0] === 'prepare') return { code: 0, stdout: '/mnt/mmcblk2p4/.n1-upgrade/firmware.img.gz' };
         if (args[0] === 'status') {
             if (calls.some(args => args[0] === 'start')) {
-                const state = ['running\npreparing', 'running\nwriting', 'running\nboot', 'done'];
+                const state = [
+                    'running\nvalidating', 'running\npreparing', 'running\nwriting',
+                    'running\nverifying', 'running\nboot', 'running\nfinishing', 'done'
+                ];
+                if (writeFailure)
+                    return { code: 0, stdout: 'failed\n写入校验未通过' };
                 return { code: 0, stdout: state[upgradePolls++] };
             }
-            if (statusPolls++ === 0) return { code: 0, stdout: 'checking' };
+            if (statusPolls++ === 0) return { code: 0, stdout: 'checking\nunpacking' };
             const digest = replaced && checks > 1 ? 'c' : 'b';
             return { code: 0, stdout: ['checked', '25.12.2', 'a'.repeat(40), digest.repeat(64),
                                       extras, targetAddress].join('\n') };
@@ -59,7 +100,7 @@ async function test(keep, fail, targetAddress, expectedHost, { change = false, r
     const window = { setInterval: fn => { poll = fn; return 1; }, clearInterval: () => {},
         setTimeout: (fn, delay) => { now += delay; fn(); }, location: { host: '10.20.3.42:8443' } };
     const view = new Function('baseclass', 'fs', 'ui', 'E', '_', 'window', 'Date', source)(
-        baseclass, api, ui, E, x => x, window, { now: () => now });
+        baseclass, api, ui, E, translate, window, { now: () => now });
     assert.equal(extensions, 1, 'LuCI module must extend baseclass');
     view.handleUpload();
     const tree = modal.children;
@@ -74,55 +115,66 @@ async function test(keep, fail, targetAddress, expectedHost, { change = false, r
         if (node.tag === 'button' && node.children === title) return node;
         return button(node.children, title);
     }
-    assert.equal(modal.title, 'Firmware upgrade options');
-    button(tree, 'Cancel').attrs.click();
+    assertOptions(modal);
+    button(tree, '取消').attrs.click();
     assert.equal(modal, null);
     assert.equal(calls.length, 0, 'Cancelling options must not prepare or upload firmware');
     view.handleUpload();
     inputs[inputs.length - 1].checked = keep;
-    await button(modal, 'Upload firmware').attrs.click();
+    await button(modal, '上传固件').attrs.click();
     assert(calls.some(args => args[0] === 'check' && args[1] === (keep ? 'keep' : 'clean')));
     assert(!calls.some(args => args[0] === 'start'));
     if (fail) {
         assert.equal(modal, null);
-        assert.deepEqual(notifications, ['invalid image']);
+        assert.deepEqual(notifications, ['固件校验失败']);
         return;
     }
-    assert.equal(modal.title, 'Confirm upgrade');
-    const checking = modals.find(modal => modal.title === 'Checking firmware…');
+    assertConfirmation(modal, keep, extras);
+    const checking = modals.find(modal => modal.title === '正在校验固件…');
     assert.equal(checking.children[1].children[2].textContent, '2');
-    assert.equal(JSON.stringify(modal.children).includes('Extra packages to reinstall'), keep && Number(extras) > 0);
+    assert.equal(textOf(checking.children[0]), '正在解压固件…');
     if (change) {
-        button(modal, 'Change upgrade mode').attrs.click();
-        assert.equal(modal.title, 'Firmware upgrade options');
+        button(modal, '更改升级方式').attrs.click();
+        assertOptions(modal);
         keep = !keep;
         inputs[inputs.length - 1].checked = keep;
-        await button(modal, 'Check again').attrs.click();
+        await button(modal, '重新校验').attrs.click();
         assert.equal(uploads, 1, 'Changing the mode must reuse the already uploaded file');
         assert.deepEqual(calls.filter(args => args[0] === 'check').at(-1),
             ['check', keep ? 'keep' : 'clean', 'b'.repeat(64)]);
         assert(!calls.some(args => args[0] === 'start'));
         if (replaced) {
             assert.equal(modal, null);
-            assert.deepEqual(notifications, ['The firmware file has changed. Upload it again.']);
+            assert.deepEqual(notifications, ['固件文件已变化，请重新上传。']);
             return;
         }
     } else {
-        button(modal, 'Cancel').attrs.click();
+        await button(modal, '取消').attrs.click();
         assert(!calls.some(args => args[0] === 'start'));
+        assert.deepEqual(calls.find(args => args[0] === 'discard'), ['discard', '', 'b'.repeat(64)]);
         view.handleUpload();
         inputs[inputs.length - 1].checked = keep;
-        await button(modal, 'Upload firmware').attrs.click();
+        await button(modal, '上传固件').attrs.click();
     }
-    await button(modal, 'Upgrade firmware').attrs.click();
+    assertConfirmation(modal, keep, extras);
+    await button(modal, '升级固件').attrs.click();
     assert.deepEqual(calls.find(args => args[0] === 'start'),
         ['start', keep ? 'keep' : 'clean', 'b'.repeat(64)]);
-    assert.equal(modal.title, 'Upgrading firmware…');
+    assert.equal(modal.title, '正在升级固件…');
     assert.doesNotMatch(JSON.stringify(modal.children), /\b(?:\d{1,3}\.){3}\d{1,3}\b/);
-    if (!keep)
-        assert.match(JSON.stringify(modal.children), /default address listed in the firmware release notes/);
-    for (const phase of ['Preparing settings and additional packages…',
-        'Writing the new system…', 'Updating boot files…', 'Restarting the device…']) {
+    assert.equal(textOf(modal.children[2]), keep ? '重启后请用当前管理地址重新连接。' :
+        '请使用固件发布说明中的默认地址重新连接。');
+    if (writeFailure) {
+        poll();
+        await new Promise(setImmediate);
+        assert.equal(modal.title, '升级失败');
+        assert.equal(textOf(modal.children[0]), '写入校验未通过');
+        assert.equal(reconnects.length, 0);
+        return;
+    }
+    for (const phase of ['正在检查镜像完整性、分区容量和升级兼容性，请稍候。',
+        '正在准备配置和额外软件包…', '正在写入新系统…', '正在校验写入的系统…',
+        '正在更新启动文件…', '正在完成升级…', '正在重启设备…']) {
         assert.equal(reconnects.length, 0, 'Do not reconnect before reboot');
         poll();
         await new Promise(setImmediate);
@@ -138,8 +190,10 @@ async function test(keep, fail, targetAddress, expectedHost, { change = false, r
     await test(false, false, '999.0.0.1');
     await test(false, false, '');
     await test(true, true);
+    await test(true, false, '192.168.2.253', '10.20.3.42:8443', { extras: '2' });
+    await test(false, false, '192.168.2.253', null, { writeFailure: true });
     await test(true, false, '192.168.2.253', '192.168.2.253', { change: true, extras: '2' });
     await test(false, false, '192.168.2.253', '10.20.3.42:8443', { change: true });
     await test(true, false, '192.168.2.253', null, { change: true, replaced: true });
-    console.log('Upgrade view: localized progress, explicit mode changes, checksum and address-free prompts passed.');
+    console.log('Upgrade view: exact Chinese options and confirmation, failure, mode changes, and all progress states passed.');
 })().catch(error => { console.error(error); process.exit(1); });

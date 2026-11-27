@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 SpadesV
 # Hash adaptation: Copyright 2009-2010 Jo-Philipp Wich; algorithm by Paul Hsieh.
-"""Add one native table row and a standard LuCI LMO translation catalog."""
+"""Add the native build row, LuCI resource version, and translation catalog."""
 import hashlib
 import json
 import os
@@ -67,6 +67,17 @@ def build_revision(source, run_number='', run_attempt=''):
     return short_hash or 'local'
 
 
+def version_luci_header(source, revision):
+    # The common header also sets the query string used by L.require() for
+    # every view and module. APK versions can match across firmware builds.
+    tag = r'(<script src="\{\{\s*resource\s*\}\}/luci\.js\?v=[^"\n]+)(">)'
+    suffix = '-n1-' + revision.replace(' · ', '-')
+    source, count = re.subn(tag, lambda m: m[1] + suffix + m[2], source)
+    if count != 1:
+        raise ValueError('Unknown LuCI resource loader in header.ut')
+    return source
+
+
 def customize(root):
     metadata = root / 'etc/n1-build'
     revision = build_revision((metadata / 'source-commit').read_text().strip(),
@@ -82,6 +93,8 @@ def customize(root):
     text = re.sub(pattern, lambda m: maintainer + m.group(0), text)
     path.write_text(text)
     (metadata / 'build-revision').write_text(revision + '\n')
+    header = root / 'usr/share/ucode/luci/template/header.ut'
+    header.write_text(version_luci_header(header.read_text(), revision))
     directory = root / 'usr/lib/lua/luci/i18n'
     directory.mkdir(parents=True, exist_ok=True)
     project = Path(__file__).resolve().parents[1]

@@ -40,8 +40,11 @@ with tarfile.open(sys.argv[1]) as archive:
     names=set(archive.getnames())
     assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
     assert archive.extractfile('etc/shadow').read().splitlines()[0].split(b':')[1] == b''
-    for name in ('etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common'):
-        assert archive.extractfile(name).read() == (Path(sys.argv[4]) / name).read_bytes(), name
+    files = ('etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common',
+             'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
+             'www/luci-static/resources/n1/upgrade.js', 'www/luci-static/resources/view/system/flash.js')
+    for item in sorted(map(archive.getmember, files), key=lambda member: member.offset):
+        assert archive.extractfile(item).read() == (Path(sys.argv[4]) / item.name).read_bytes(), item.name
     assert not any(n.startswith(('root/.ssh','root/.ash_history','etc/dropbear/dropbear_','etc/ssh/ssh_host_')) for n in names)
     wrong = [(m.name, m.uid, m.gid) for m in archive if m.uid != 0 or m.gid != 0]
     assert not wrong, 'Unexpected factory file owners: ' + repr(wrong[:10])

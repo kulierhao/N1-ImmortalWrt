@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
            'etc/init.d/n1-hardware','usr/libexec/n1/network-sync.sh','lib/modules/test/kernel/example.ko',
            'usr/libexec/n1/upgrade','usr/libexec/n1/backup','usr/libexec/n1/packages.sh',
            'usr/libexec/n1/mounts.sh','etc/hotplug.d/block/10-mount',
+           'usr/share/ucode/luci/template/header.ut','usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
            'www/luci-static/resources/n1/upgrade.js',
            'www/luci-static/resources/view/system/flash.js','etc/n1-build/identity.json','etc/n1-build/upgrade-abi',
            'etc/n1-build/source-commit','etc/n1-build/apk-keys.sha256','usr/share/n1/NOTICE']
@@ -35,6 +36,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'etc/uhttpd.key' not in names
         assert not any(n.startswith('.factory') for n in names)
     subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=factory,check=True,stdout=subprocess.DEVNULL)
+    system_paths = {line.split('  ', 1)[1] for line in (factory/'system-files.sha256').read_text().splitlines()}
+    assert {'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
+            'www/luci-static/resources/n1/upgrade.js'} <= system_paths
     (factory/'boot.tar.gz').write_bytes(b'corrupt')
     r=subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=factory,capture_output=True)
     assert r.returncode!=0
