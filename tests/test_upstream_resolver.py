@@ -47,9 +47,10 @@ else:
 
 kernel = {"tag_name": "kernel_flippy", "draft": False, "prerelease": False,
           "assets": [asset("ophub/kernel", "kernel_flippy", v + ".tar.gz")
-                     for v in ("6.12.117", "6.12.118", "6.18.99", "6.12.116")]}
+                     for v in ("6.12.200", "6.18.100", "6.19.105", "6.18.99",
+                               "6.18.101-rc1", "6.18.102-rk35xx")]}
 selected = module.select_kernel(kernel)
-assert selected["version"] == "6.12.118"
+assert selected["version"] == "6.18.100"
 assert selected["sha256"] == "a"*64
 kernel["assets"][1]["digest"] = None
 try:
@@ -67,6 +68,12 @@ except ValueError:
 else:
     raise AssertionError("Accepted prerelease kernel")
 kernel["prerelease"] = False
+try:
+    module.select_kernel({**kernel, "assets": [kernel["assets"][0], kernel["assets"][2]]})
+except ValueError:
+    pass
+else:
+    raise AssertionError("Fell back to a different kernel series")
 
 carbon = {"tag_name": "v1.1.6", "draft": False, "prerelease": False,
           "assets": [asset("mrjoechen/luci-theme-carbon", "v1.1.6",
@@ -109,14 +116,31 @@ with tempfile.TemporaryDirectory() as temp:
                 info = tarfile.TarInfo(name)
                 info.size = 0
                 handle.addfile(info)
-    release = "6.12.118-flippy-96+o"
-    names = [f"boot-{release}.tar.gz", f"modules-{release}.tar.gz",
-             f"dtb-amlogic-{release}.tar.gz", "sha256sums"]
-    make(names)
-    assert module.kernel_release(archive, "6.12.118") == release
+    version = "6.18.100"
+    def members(release):
+        return [f"boot-{release}.tar.gz", f"modules-{release}.tar.gz",
+                f"dtb-amlogic-{release}.tar.gz", "sha256sums"]
+
+    for suffix in ("+", "+o"):
+        release = version + "-flippy-96" + suffix
+        make(members(release))
+        assert module.kernel_release(archive, version) == release
+
+    release = version + "-flippy-96+"
+    names = members(release)
+    for bad in (members(version + "-flippy-96"), members(version + "-flippy-96+other"),
+                members("6.18.99-flippy-96+"), names + [f"boot-{version}-flippy-97+.tar.gz"],
+                [names[0], "modules-6.18.99-flippy-96+.tar.gz", *names[2:]]):
+        make(bad)
+        try:
+            module.kernel_release(archive, version)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted ambiguous or mismatched archive: {bad}")
     make(names[:-2] + ["sha256sums"])
     try:
-        module.kernel_release(archive, "6.12.118")
+        module.kernel_release(archive, version)
     except ValueError:
         pass
     else:

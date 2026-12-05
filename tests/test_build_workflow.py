@@ -69,7 +69,7 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
         digest = hashlib.sha256((files / 'fixture.img.gz').read_bytes()).hexdigest()
         (files / 'SHA256SUMS').write_text(digest + '  fixture.img.gz\n')
         (base / 'firmware/build.env').write_text(
-            'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE=6.12.117-flippy-95+o\n'
+            'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE=6.18.66-flippy-95+\n'
             'CARBON_PACKAGE_VERSION=1.1.6-r1\nN1_DEFAULT_LAN_IP=192.168.5.253\n')
         (base / 'firmware/resolved-package-versions.txt').write_text(
             'luci-app-homeproxy=1.0\nsing-box=1.0\n')
@@ -102,6 +102,7 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
             assert operations[-2:] == ['upload', 'edit'], calls
         assert any(call[:2] == ['release', 'download'] for call in calls)
         notes = (base / 'release-notes.md').read_text()
+        assert '6.18.66-flippy-95+' in notes
         assert f'<!-- n1-build: n1-firmware-123-{build_attempt} -->' in notes
         assert '默认地址：`192.168.5.253`' in notes
 
@@ -138,7 +139,7 @@ source "$(dirname "$0")/lib.sh"
 printf '%s %s %s\\n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE" "$PACKIT_COMMIT"
 ''')
     resolved = base / 'resolved.env'
-    resolved.write_text('FIRMWARE_VERSION=25.12.3\nKERNEL_RELEASE=6.12.118-flippy-95+o\nPACKIT_COMMIT=' + 'b' * 40 + '\n')
+    resolved.write_text('FIRMWARE_VERSION=25.12.3\nKERNEL_RELEASE=6.18.100-flippy-96+\nPACKIT_COMMIT=' + 'b' * 40 + '\n')
     tools = base / 'bin'
     tools.mkdir()
     sudo = tools / 'sudo'
@@ -149,6 +150,6 @@ printf '%s %s %s\\n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE" "$PACKIT_COMMIT"
            'N1_RESOLVED_ENV': str(resolved), 'name': 'fixture.img.gz'}
     result = subprocess.run(['bash', '-euc', handoff], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == '25.12.3 6.12.118-flippy-95+o ' + 'b' * 40
+    assert result.stdout.strip() == '25.12.3 6.18.100-flippy-96+ ' + 'b' * 40
 
 print('Same-day releases, artifact retries and sudo build-lock handoff passed.')

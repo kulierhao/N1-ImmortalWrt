@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 name: Source Quality
 
-# Fast regression tests only. Firmware builds and releases stay manual.
+# Check the same inputs used by manual firmware builds.
 on:
   push:
     branches: [main]
@@ -32,11 +32,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3-yaml
 
-      - name: 检查源码与上游锁定版本
+      - name: 检查源码
+        run: bash scripts/check-source.sh
+
+      - name: 解析上游并校验 N1 内核包
         id: pins
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          bash scripts/check-source.sh
+          python3 scripts/resolve-upstreams.py
+          export N1_RESOLVED_ENV="$GITHUB_WORKSPACE/.work/resolved.env"
           source scripts/lib.sh
+          python3 scripts/check-kernel.py ".work/kernel-$KERNEL_VERSION.tar.gz" dist/kernel-audit.json
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
 
       - name: 检出指定版本的 Flippy 工具

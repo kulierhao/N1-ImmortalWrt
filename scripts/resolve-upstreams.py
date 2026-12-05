@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Resolve current stable N1 build inputs once; write an auditable build lock.
 
-Only the Flippy 6.12 series and currently selected ImmortalWrt stable
+Only the selected Flippy series and currently selected ImmortalWrt stable
 maintenance branch are eligible. Pin each resolved input for this build.
 """
 import hashlib
@@ -21,7 +21,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
-KERNEL_BRANCH = "6.12"
+KERNEL_BRANCH = "6.18"
 FIRMWARE_INDEX = "https://downloads.immortalwrt.org/releases/"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")
 # Reviewed Carbon APK public key; a rotated key requires manual approval.
@@ -75,16 +75,17 @@ def select_kernel(release):
     if (release.get("tag_name") != "kernel_flippy" or release.get("draft") or
             release.get("prerelease")):
         raise ValueError("Flippy stable kernel release not available")
+    pattern = re.compile(re.escape(KERNEL_BRANCH) + r"\.([0-9]+)\.tar\.gz")
     candidates = []
     for asset in release.get("assets", []):
-        match = re.fullmatch(r"6\.12\.(\d+)\.tar\.gz", asset["name"])
+        match = pattern.fullmatch(asset["name"])
         if match:
             candidates.append((int(match.group(1)), asset))
     if not candidates:
-        raise ValueError("No Flippy 6.12 kernel asset in stable release")
+        raise ValueError(f"No Flippy {KERNEL_BRANCH} kernel asset in stable release")
     patch, asset = max(candidates, key=lambda entry: entry[0])
     result = asset_info(asset, "ophub/kernel", "kernel_flippy")
-    result["version"] = "6.12." + str(patch)
+    result["version"] = f"{KERNEL_BRANCH}.{patch}"
     return result
 
 
@@ -122,7 +123,7 @@ def kernel_release(archive, version):
     if len(releases) != 1:
         raise ValueError("Kernel archive lacks one unambiguous Flippy boot release")
     found = releases[0]
-    if not re.fullmatch(re.escape(version) + r"-flippy-[0-9]+\+o", found):
+    if not re.fullmatch(re.escape(version) + r"-flippy-[0-9]+\+o?", found):
         raise ValueError("Unexpected Flippy kernel release name: " + found)
     for name in ("modules-" + found + ".tar.gz",
                  "dtb-amlogic-" + found + ".tar.gz", "sha256sums"):

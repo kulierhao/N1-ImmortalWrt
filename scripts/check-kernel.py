@@ -39,7 +39,10 @@ needed = {'CONFIG_BLK_DEV_LOOP': 'loop', 'CONFIG_NF_TABLES': 'nf_tables', 'CONFI
           'CONFIG_NFT_MASQ': 'nft_masq', 'CONFIG_TUN': 'tun', 'CONFIG_DUMMY': 'dummy',
           'CONFIG_NF_FLOW_TABLE': 'nf_flow_table',
           'CONFIG_NF_FLOW_TABLE_INET': 'nf_flow_table_inet',
-          'CONFIG_NFT_FLOW_OFFLOAD': 'nft_flow_offload'}
+          'CONFIG_NFT_FLOW_OFFLOAD': 'nft_flow_offload',
+          'CONFIG_STMMAC_ETH': 'stmmac', 'CONFIG_DWMAC_MESON': 'dwmac-meson8b',
+          'CONFIG_REALTEK_PHY': 'realtek', 'CONFIG_MMC_MESON_GX': 'meson-gx-mmc',
+          'CONFIG_USB_STORAGE': 'usb-storage'}
 with tarfile.open(fileobj=io.BytesIO(data[f'modules-{release}.tar.gz'])) as mods:
     members = {Path(m.name).stem: m for m in mods if m.isfile() and m.name.endswith('.ko')}
     for symbol, module in needed.items():
