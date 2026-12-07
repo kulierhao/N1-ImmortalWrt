@@ -48,10 +48,31 @@ else:
 kernel = {"tag_name": "kernel_flippy", "draft": False, "prerelease": False,
           "assets": [asset("ophub/kernel", "kernel_flippy", v + ".tar.gz")
                      for v in ("6.12.200", "6.18.100", "6.19.105", "6.18.99",
-                               "6.18.101-rc1", "6.18.102-rk35xx")]}
+                               "6.18.101-rc1", "6.18.102-rk35xx", "6.1.99", "6.1.100",
+                               "6.10.900", "6.12.99", "6.1.101-rc1")]}
 selected = module.select_kernel(kernel)
 assert selected["version"] == "6.18.100"
 assert selected["sha256"] == "a"*64
+for series, latest in (("6.1", "6.1.100"), ("6.12", "6.12.200"), ("6.18", "6.18.100")):
+    picked = module.select_kernel(kernel, series)
+    assert picked["version"] == latest
+    assert picked["url"] == f"https://github.com/ophub/kernel/releases/download/kernel_flippy/{latest}.tar.gz"
+    other_series = [entry for entry in kernel["assets"] if not entry["name"].startswith(series + ".")]
+    for unusable in (dict(kernel, assets=other_series), dict(kernel, tag_name="kernel_stable"),
+                     dict(kernel, draft=True)):
+        try:
+            module.select_kernel(unusable, series)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted unavailable Flippy series: {series}")
+for unsupported in ("", "6", "6.10", "6.19", "6.1.*"):
+    try:
+        module.select_kernel(kernel, unsupported)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"Accepted unsupported kernel series: {unsupported}")
 kernel["assets"][1]["digest"] = None
 try:
     module.select_kernel(kernel)

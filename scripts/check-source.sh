@@ -19,6 +19,7 @@ done < <(find files -type f -print0)
 python3 - <<'PY'
 import ast
 import json
+import runpy
 from pathlib import Path
 import yaml
 for path in [*Path('scripts').glob('*.py'), *Path('tests').glob('*.py')]:
@@ -28,8 +29,17 @@ for path in [*Path('files').rglob('*.json'), *Path('config').rglob('*.json')]:
 # PyYAML's YAML 1.1 loader treats `on` as a boolean; BaseLoader preserves it.
 w = yaml.load(Path('.github/workflows/build.yml').read_text(), Loader=yaml.BaseLoader)
 assert set(w['on']) == {'workflow_dispatch'}, 'Only manual builds are allowed'
-assert w['on']['workflow_dispatch']['inputs']['publish']['default'] == 'false'
-assert set(w['on']['workflow_dispatch']['inputs']) == {'publish'}
+inputs = w['on']['workflow_dispatch']['inputs']
+assert set(inputs) == {'publish', 'kernel_series'}
+assert inputs['publish']['default'] == 'false'
+selector = inputs['kernel_series']
+resolver = runpy.run_path('scripts/resolve-upstreams.py')
+assert selector['type'] == 'choice' and selector['required'] == 'true'
+assert selector['default'] == resolver['DEFAULT_KERNEL_SERIES'] == '6.18'
+assert selector['options'] == list(resolver['KERNEL_SERIES']) == ['6.18', '6.12', '6.1']
+upstream = next(step for step in w['jobs']['build']['steps'] if step.get('id') == 'upstream')
+assert upstream['env']['KERNEL_SERIES'] == '${{ inputs.kernel_series }}'
+assert 'scripts/resolve-upstreams.py --kernel-series "$KERNEL_SERIES"' in upstream['run']
 assert w['jobs']['build']['env']['TZ'] == 'Asia/Shanghai'
 assert w['jobs']['build']['outputs']['release_tag'] == '${{ steps.upstream.outputs.release_tag }}'
 assert w['jobs']['release']['env']['RELEASE_TAG'] == '${{ needs.build.outputs.release_tag }}'

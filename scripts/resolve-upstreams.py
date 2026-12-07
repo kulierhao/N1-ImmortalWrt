@@ -6,6 +6,7 @@
 Only the selected Flippy series and currently selected ImmortalWrt stable
 maintenance branch are eligible. Pin each resolved input for this build.
 """
+import argparse
 import hashlib
 import http.client
 import json
@@ -21,7 +22,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
-KERNEL_BRANCH = "6.18"
+KERNEL_SERIES = ("6.18", "6.12", "6.1")
+DEFAULT_KERNEL_SERIES = KERNEL_SERIES[0]
 FIRMWARE_INDEX = "https://downloads.immortalwrt.org/releases/"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")
 # Reviewed Carbon APK public key; a rotated key requires manual approval.
@@ -71,21 +73,23 @@ def asset_info(asset, repository, tag):
             "size": asset["size"], "id": asset.get("id")}
 
 
-def select_kernel(release):
+def select_kernel(release, series=DEFAULT_KERNEL_SERIES):
+    if series not in KERNEL_SERIES:
+        raise ValueError(f"Unsupported N1 kernel series: {series}")
     if (release.get("tag_name") != "kernel_flippy" or release.get("draft") or
             release.get("prerelease")):
         raise ValueError("Flippy stable kernel release not available")
-    pattern = re.compile(re.escape(KERNEL_BRANCH) + r"\.([0-9]+)\.tar\.gz")
+    pattern = re.compile(re.escape(series) + r"\.([0-9]+)\.tar\.gz")
     candidates = []
     for asset in release.get("assets", []):
         match = pattern.fullmatch(asset["name"])
         if match:
             candidates.append((int(match.group(1)), asset))
     if not candidates:
-        raise ValueError(f"No Flippy {KERNEL_BRANCH} kernel asset in stable release")
+        raise ValueError(f"No Flippy {series} kernel asset in stable release")
     patch, asset = max(candidates, key=lambda entry: entry[0])
     result = asset_info(asset, "ophub/kernel", "kernel_flippy")
-    result["version"] = f"{KERNEL_BRANCH}.{patch}"
+    result["version"] = f"{series}.{patch}"
     return result
 
 
@@ -248,7 +252,7 @@ def download(asset, destination):
         raise ValueError("Cached asset SHA256 differs: " + str(destination))
 
 
-def resolve(project=PROJECT):
+def resolve(project=PROJECT, *, kernel_series=DEFAULT_KERNEL_SERIES):
     baseline = (project / "config/immortalwrt/build.env").read_text()
     match = re.search(r"(?m)^FIRMWARE_VERSION=([0-9]+\.[0-9]+\.[0-9]+)$", baseline)
     if not match:
@@ -264,7 +268,7 @@ def resolve(project=PROJECT):
     version = series + "." + str(max(stable))
     checks = read_text(FIRMWARE_INDEX + version + "/targets/armsr/armv8/sha256sums")
     firmware = select_firmware(index, match.group(1), checks)
-    kernel = select_kernel(api_release("ophub/kernel", "tags/kernel_flippy"))
+    kernel = select_kernel(api_release("ophub/kernel", "tags/kernel_flippy"), kernel_series)
     carbon = select_carbon(api_release("mrjoechen/luci-theme-carbon", "latest"))
     packit = select_packit(api_branch("unifreq/openwrt_packit", "master"))
     archive = project / ".work" / ("kernel-" + kernel["version"] + ".tar.gz")
@@ -285,7 +289,7 @@ def resolve(project=PROJECT):
     }
     receipt = {
         "resolved_at_utc": datetime.now(timezone.utc).isoformat(),
-        "kernel_series": KERNEL_BRANCH,
+        "kernel_series": kernel_series,
         "firmware": firmware,
         "packit": {"repository": "unifreq/openwrt_packit", "branch": "master", "commit": packit},
         "kernel": kernel | {"release": release},
@@ -311,8 +315,11 @@ def write_resolution(project, resolved, receipt):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Lock N1 build inputs to verified upstream releases.")
+    parser.add_argument("--kernel-series", choices=KERNEL_SERIES, default=DEFAULT_KERNEL_SERIES)
+    args = parser.parse_args()
     try:
-        inputs, metadata = resolve()
+        inputs, metadata = resolve(kernel_series=args.kernel_series)
         write_resolution(PROJECT, inputs, metadata)
     except (KeyError, ValueError, OSError, tarfile.TarError) as error:
         sys.exit("Upstream resolution failed; no firmware will be built: " + str(error))

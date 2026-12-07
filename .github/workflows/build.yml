@@ -1,12 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 name: N1-ImmortalWrt
-run-name: N1-ImmortalWrt · ${{ inputs.publish && '正式发布' || '固件构建' }}
+run-name: N1-ImmortalWrt · Flippy ${{ inputs.kernel_series }} · ${{ inputs.publish && '正式发布' || '固件构建' }}
 
 # Manual builds and releases.
 on:
   workflow_dispatch:
     inputs:
+      kernel_series:
+        description: Flippy 内核系列
+        type: choice
+        required: true
+        default: '6.18'
+        options:
+          - '6.18'
+          - '6.12'
+          - '6.1'
       publish:
         description: 发布正式固件
         type: boolean
@@ -60,9 +69,10 @@ jobs:
         id: upstream
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          KERNEL_SERIES: ${{ inputs.kernel_series }}
           BUILD_DATE: ${{ steps.build_date.outputs.date }}
         run: |
-          python3 scripts/resolve-upstreams.py
+          python3 scripts/resolve-upstreams.py --kernel-series "$KERNEL_SERIES"
           echo "N1_RESOLVED_ENV=$GITHUB_WORKSPACE/.work/resolved.env" >> "$GITHUB_ENV"
           source .work/resolved.env
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"

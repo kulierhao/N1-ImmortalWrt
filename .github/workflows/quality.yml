@@ -35,15 +35,17 @@ jobs:
       - name: 检查源码
         run: bash scripts/check-source.sh
 
-      - name: 解析上游并校验 N1 内核包
+      - name: 校验三个 Flippy 系列的 N1 内核包
         id: pins
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/resolve-upstreams.py
           export N1_RESOLVED_ENV="$GITHUB_WORKSPACE/.work/resolved.env"
-          source scripts/lib.sh
-          python3 scripts/check-kernel.py ".work/kernel-$KERNEL_VERSION.tar.gz" dist/kernel-audit.json
+          for series in 6.18 6.12 6.1; do
+            python3 scripts/resolve-upstreams.py --kernel-series "$series"
+            source "$N1_RESOLVED_ENV"
+            python3 scripts/check-kernel.py ".work/kernel-$KERNEL_VERSION.tar.gz" "dist/kernel-audit-$series.json"
+          done
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
 
       - name: 检出指定版本的 Flippy 工具

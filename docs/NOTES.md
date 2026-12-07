@@ -4,7 +4,7 @@
 
 - 系统：构建时自动选择 ImmortalWrt **25.12.x 最新稳定维护版**的官方 armsr/armv8 ImageBuilder，并核验官方 SHA256；不自动跳大版本或选 SNAPSHOT。
 - 打包：构建时解析 Flippy `openwrt_packit/master` 最新 Git 提交并固定本次 checkout；沿用项目针对 N1 的精简和保护补丁，若上游结构变更不匹配则停止构建。
-- 内核：每次构建选择 Flippy 发布的最新 **6.18.x** 稳定内核，读取归档中的完整版本名，并校验 SHA256、配套模块和 N1 设备树。切换到其他内核系列需手动调整。
+- 内核：手动构建时可选 **6.18**（默认）、**6.12** 或 **6.1**。每次只从 `ophub/kernel` 的 `kernel_flippy` 发布中选取所选系列补丁号最大的正式包，读取归档中的完整内核版本，并校验 SHA256、配套模块和 N1 设备树。所选系列缺包或校验失败时停止构建。
 - 软件：HomeProxy 和 sing-box 使用本次选定 ImmortalWrt 正式版对应的软件源及依赖解析结果，保存准确安装版本；Carbon 取稳定 APK，校验 SHA256 并使用独立固定的公钥验证签名；Bootstrap 作为备用主题。
 - Btrfs firstboot：沿用 ophub 的恢复脚本，保留文件内来源与许可。
 
