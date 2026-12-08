@@ -11,6 +11,8 @@ import sys
 from ipaddress import IPv4Address
 from pathlib import Path
 
+from check_carbon_updater import check_carbon_updater
+
 root = Path(sys.argv[1]).absolute()
 report = Path(sys.argv[2])
 settings = {}
@@ -175,10 +177,7 @@ key_path = root / 'usr/share/carbon/keys/carbon-apk.pem'
 assert hashlib.sha256(key_path.read_bytes()).hexdigest() == settings['CARBON_KEY_SHA256']
 assert not (root / 'etc/apk/keys/carbon-apk.pem').exists(), 'Carbon does not need global APK trust'
 updater = (root / 'usr/libexec/rpcd/luci.carbon_update').read_text()
-for guard in ('--keys-dir "$key_dir"', '--repositories-file /dev/null',
-              '--no-network verify', '--no-network add'):
-    assert guard in updater, f'Carbon upstream updater contract changed: {guard}'
-assert 'apk --keys-dir "$key_dir" --repositories-file /dev/null --no-network add "$package"' in updater
+check_carbon_updater(updater, key_path.parent)
 assert "set luci.main.mediaurlbase='/luci-static/carbon'" in preset
 assert 'hostname:string:ImmortalWrt'  in (root / 'etc/init.d/system').read_text()
 # IRQ helper still needs Perl; do not remove dependencies merely because SSH is simplified.

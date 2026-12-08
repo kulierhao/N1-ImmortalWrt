@@ -3,11 +3,13 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Regression guard: signed Carbon LuCI updater remains independent of firmware."""
 import os
+import runpy
 import subprocess
 import tempfile
 from pathlib import Path
 
 base = Path(__file__).resolve().parents[1]
+check_carbon_updater = runpy.run_path(str(base / 'scripts/check_carbon_updater.py'))['check_carbon_updater']
 builder = (base / 'scripts/build-rootfs.sh').read_text()
 audit = (base / 'scripts/check-rootfs.py').read_text()
 assert 'awk -v v="$CARBON_PACKAGE_VERSION"' not in builder
@@ -25,6 +27,37 @@ assert not valid_carbon.fullmatch('luci-theme-carbon=1.1.6-r1')
 assert not valid_carbon.fullmatch('luci-theme-carbon><Q1not-valid!')
 assert 'luci-theme-carbon' != 'luci-theme-carbon=1.1.6-r1'
 assert "root / 'etc/apk/keys/carbon-apk.pem'" in audit
+
+# The rootfs audit has to accept both signed offline install forms.
+apk = 'apk --keys-dir "$key_dir" --repositories-file '
+verify = apk + '/dev/null --no-network verify "$package"'
+legacy = verify + '\n' + apk + '/dev/null --no-network add "$package"'
+tagged = '\n'.join((verify, '_index="$key_dir/carbon-empty.adb"',
+                    '''printf '@%s %s\\n' "$_tag" "$_index" >> "$_file"''',
+                    'repos=$(apk_repos_file)', apk + '"$repos" --no-network add "$package"'))
+with tempfile.TemporaryDirectory() as temp:
+    keys = Path(temp)
+    check_carbon_updater(legacy, keys)
+    index = keys / 'carbon-empty.adb'
+    index.write_bytes(b'fixture')
+    check_carbon_updater(tagged, keys)
+    for invalid in (tagged.replace('--no-network add', 'add'),
+                    tagged.replace(' verify ', ' --allow-untrusted verify '),
+                    tagged.replace('repos=$(apk_repos_file)', 'repos=/etc/apk/repositories'),
+                    tagged.replace('"$_tag" "$_index"', '"$_tag" "$remote"')):
+        try:
+            check_carbon_updater(invalid, keys)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('Accepted changed Carbon offline installation contract')
+    index.unlink()
+    try:
+        check_carbon_updater(tagged, keys)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('Accepted tagged installation without the bundled index')
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -70,4 +103,4 @@ n1_check_carbon_transition "$2" "$3"
     assert case('1.1.6-r1',None).returncode != 0
     assert case(None,'1.1.6-r1').returncode == 0
 
-print('Carbon updater version freedom, independent key trust and downgrade safety passed.')
+print('Carbon signed offline installs (legacy and tagged), version freedom and downgrade safety passed.')
