@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import struct
 import tarfile
@@ -48,8 +49,72 @@ needed = {'CONFIG_BLK_DEV_LOOP': 'loop', 'CONFIG_NF_TABLES': 'nf_tables', 'CONFI
           'CONFIG_STMMAC_ETH': 'stmmac', 'CONFIG_DWMAC_MESON': 'dwmac-meson8b',
           'CONFIG_REALTEK_PHY': 'realtek', 'CONFIG_MMC_MESON_GX': 'meson-gx-mmc',
           'CONFIG_USB_STORAGE': 'usb-storage'}
+
+# Evaluate optional network packages against the shipped Flippy kernel, not the
+# generic APK kernel. A package record alone cannot supply BPF hooks or BTF.
+network_modules = {
+    'wireguard': {
+        'WIREGUARD': 'wireguard', 'NET_UDP_TUNNEL': 'udp_tunnel',
+    },
+    'dae': {
+        'VETH': 'veth', 'XDP_SOCKETS_DIAG': 'xsk_diag',
+        'NET_CLS_BPF': 'cls_bpf', 'NET_ACT_BPF': 'act_bpf',
+        'NET_SCH_INGRESS': 'sch_ingress', 'NET_SCH_HFSC': 'sch_hfsc',
+        'NET_SCH_HTB': 'sch_htb', 'NET_SCH_TBF': 'sch_tbf',
+        'NET_CLS_BASIC': 'cls_basic', 'NET_CLS_FW': 'cls_fw',
+        'NET_CLS_ROUTE4': 'cls_route', 'NET_CLS_FLOW': 'cls_flow',
+        'NET_CLS_U32': 'cls_u32', 'NET_EMATCH_U32': 'em_u32',
+        'NET_ACT_GACT': 'act_gact', 'NET_ACT_MIRRED': 'act_mirred',
+        'NET_ACT_SKBEDIT': 'act_skbedit', 'NET_CLS_MATCHALL': 'cls_matchall',
+    },
+}
+network_builtins = {
+    'wireguard': ('IPV6',),
+    'dae': ('BPF', 'BPF_SYSCALL', 'BPF_JIT', 'CGROUPS', 'KPROBES', 'KPROBE_EVENTS',
+            'NET_INGRESS', 'NET_EGRESS', 'NET_CLS_ACT', 'BPF_STREAM_PARSER',
+            'DEBUG_INFO', 'DEBUG_INFO_BTF', 'BPF_EVENTS', 'XDP_SOCKETS'),
+}
+
+
+def network_audit(mods, members, feature):
+    symbols = network_modules[feature]
+    flags = {s: config.get('CONFIG_' + s, 'n') for s in (*network_builtins[feature], *symbols)}
+    failures = [s for s in network_builtins[feature] if flags[s] != 'y']
+    if feature == 'dae' and config.get('CONFIG_DEBUG_INFO_REDUCED') == 'y':
+        failures.append('DEBUG_INFO_REDUCED=y')
+    pending = []
+    for symbol, name in symbols.items():
+        if flags[symbol] == 'm':
+            pending.append(name)
+        elif flags[symbol] != 'y':
+            failures.append(symbol)
+    if feature == 'wireguard' and flags['NET_UDP_TUNNEL'] == 'm':
+        pending.append('ip6_udp_tunnel')
+    index = {name.replace('-', '_'): item for name, item in members.items()}
+    checked = {}
+    while pending:
+        name = pending.pop().replace('-', '_')
+        if name in checked:
+            continue
+        checked[name] = []
+        if name not in index:
+            failures.append('missing:' + name)
+            continue
+        payload = mods.extractfile(index[name]).read()
+        if f'vermagic={release} '.encode() not in payload:
+            failures.append('vermagic:' + name)
+        dep = re.search(rb'\x00depends=([a-zA-Z0-9_,.-]*)\x00', payload)
+        if dep is None:
+            failures.append('modinfo:' + name)
+        elif dep[1]:
+            checked[name] = dep[1].decode('ascii').split(',')
+            pending.extend(checked[name])
+    return {'flags': flags, 'dependencies': checked, 'issues': sorted(failures)}
+
+
 with tarfile.open(fileobj=io.BytesIO(data[f'modules-{release}.tar.gz'])) as mods:
     members = {Path(m.name).stem: m for m in mods if m.isfile() and m.name.endswith('.ko')}
+    network = {key: network_audit(mods, members, key) for key in network_modules}
     for symbol, module in needed.items():
         assert config.get(symbol) in ('y', 'm'), f'Missing kernel facility: {symbol}'
         if config[symbol] == 'm':
@@ -101,6 +166,7 @@ led = next(v for v in props.values() if v.get('label') == b'n1:white:status\0')
 assert led.get('default-state') == b'on\0', 'N1 logo is not on by default'
 result = {'kernel': release, 'sha256': pins['KERNEL_SHA256'],
           'facilities': {k: config[k] for k in [*needed, 'CONFIG_BTRFS_FS']},
+          'network': network,
           'n1_dtb': 'verified model and default-on logo', 'runtime_tested': False}
 output.parent.mkdir(parents=True, exist_ok=True)
 output.write_text(json.dumps(result, indent=2) + '\n')
