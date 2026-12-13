@@ -32,9 +32,16 @@
 | 用途 | 包含组件 |
 | :--- | :--- |
 | **🧰 网络工具** | `HomeProxy 26.298.29275~c84adb9`（核心： `sing-box 1.12.25-r1`） |
+| **🧩 内核扩展** | `kmod-nft-queue` · `kmod-nft-socket` · `kmod-dummy` 及相关依赖 |
 | **⚙️ 系统管理** | 防火墙 · 软件包管理 · ttyd 网页终端 |
 | **🔎 诊断工具** | `iperf3` · `mtr` · `CoreMark` · `htop` · `tcpdump` · `ethtool` |
 | **💾 安装维护** | eMMC 安装 · 固件升级 · 备份与恢复 |
+
+> 💡 **扩展说明**
+>
+> 当前 `main` 分支的构建配置已包含上述内核模块。已发布固件的预装模块以[各版本发布说明](https://github.com/spadesv/N1-ImmortalWrt/releases)为准。
+>
+> Nikki 插件和 Mihomo 核心需另行安装。单独升级 HomeProxy 或 sing-box 前，请先确认两者的版本兼容性。
 
 <br>
 
@@ -69,6 +76,10 @@
 <br>
 
 ## 🔄 固件升级
+
+**适用范围**
+
+LuCI 网页升级仅适用于已将本项目固件安装到 eMMC 且分区布局兼容的 N1。可刷入同一 ImmortalWrt 版本的新构建，也可在同一稳定分支（如 `25.12.x`）内升级。不支持跨分支升级或降级。
 
 > 📌 升级前请备份配置，并保留可用的启动 U 盘。升级期间保持网络和供电正常。
 
