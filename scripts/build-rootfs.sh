@@ -174,6 +174,7 @@ done < <(find "$tree/etc/apk" -type f \( -name '*.list' -o -name '*.conf' \) -pr
 cp "$ib/.config" "$output/imagebuilder.config"
 find "$manifest_dir" -maxdepth 1 -type f -name '*.manifest' -exec cp {} "$output/" \;
 cp "$ib/files/etc/n1-build/build.env" "$output/build.env"
+cp "$tree/etc/n1-build/build-revision" "$output/build-revision.txt"
 cp "$ib/repositories" "$output/imagebuilder-repositories.txt"
 (cd "$ib"; find dl packages -type f -name '*.apk' -print0 | sort -z | xargs -0 -r sha256sum) > "$output/package-sha256sums.txt"
 python3 "$project/scripts/check-rootfs.py" "$tree" "$output/rootfs-audit.json"

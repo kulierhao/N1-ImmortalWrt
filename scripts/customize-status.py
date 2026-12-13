@@ -60,7 +60,7 @@ def build_revision(source, run_number='', run_attempt=''):
         if not (re.fullmatch(r'[1-9][0-9]*', run_number) and
                 re.fullmatch(r'[1-9][0-9]*', run_attempt) and short_hash):
             raise ValueError('Invalid Actions build identity')
-        revision = 'r' + run_number
+        revision = 'R' + run_number
         if run_attempt != '1':
             revision += '.' + run_attempt
         return revision + ' · ' + short_hash

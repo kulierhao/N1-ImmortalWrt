@@ -15,10 +15,10 @@ m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 for text,expected in [('Maintainer',404612684),('维护者',3644034647),('Power off',3951482974),('确认关机',1238665336)]:
     assert m.sfh(text.encode())==expected
 source = '09ffd3630ca3b0cbe8bd835a8a3b70f45e4190bf'
-assert m.build_revision(source, '10', '1') == 'r10 · 09ffd36'
-assert m.build_revision(source, '10', '2') == 'r10.2 · 09ffd36'
-assert m.build_revision(source, '10', '3') == 'r10.3 · 09ffd36'
-assert m.build_revision(source, '11', '1') == 'r11 · 09ffd36'
+assert m.build_revision(source, '10', '1') == 'R10 · 09ffd36'
+assert m.build_revision(source, '10', '2') == 'R10.2 · 09ffd36'
+assert m.build_revision(source, '10', '3') == 'R10.3 · 09ffd36'
+assert m.build_revision(source, '11', '1') == 'R11 · 09ffd36'
 assert m.build_revision(source) == '09ffd36'
 assert m.build_revision('local-uncommitted') == 'local'
 for number, attempt, commit in [('0', '1', source), ('10', '', source),
@@ -46,15 +46,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.index("_('Kernel Version')") < result.index("_('Firmware Maintainer')") < result.index("_('Local Time')")
     assert "boardinfo.kernel" in result and 'cpuusage.cpuusage' in result
     assert result.count("'SpadesV'")==1
-    assert ' (r10.2 · 09ffd36)' in result
-    assert (root/'etc/n1-build/build-revision').read_text() == 'r10.2 · 09ffd36\n'
-    assert header.read_text() == template.replace('"></script>', '-n1-r10.2-09ffd36"></script>')
+    assert ' (R10.2 · 09ffd36)' in result
+    assert (root/'etc/n1-build/build-revision').read_text() == 'R10.2 · 09ffd36\n'
+    assert header.read_text() == template.replace('"></script>', '-n1-R10.2-09ffd36"></script>')
     # LuCI uses the version of luci.js on every L.require() request. A cached
     # copy of n1/upgrade.js from the same LuCI package must miss after a reflash.
     def module_url(code, module):
         version = code.split('luci.js?v=', 1)[1].split('"', 1)[0]
         return '/luci-static/resources/' + module + '.js?v=' + version.replace('{{ pkgs_update_time }}', '100')
-    next_header = m.version_luci_header(template, 'r11 · 09ffd36')
+    next_header = m.version_luci_header(template, 'R11 · 09ffd36')
     for module in ('n1/upgrade', 'view/system/flash'):
         assert len({module_url(code, module) for code in (template, header.read_text(), next_header)}) == 3
     assert 'style:' not in result and 'class:' not in result
@@ -85,7 +85,7 @@ assert.deepEqual(fields[5].attributes, {});
 assert.equal(fields[5].children[0].tag, 'a');
 assert.equal(fields[5].children[0].children, 'SpadesV');
 assert.equal(fields[5].children[0].attributes.href, 'https://github.com/spadesv/N1-ImmortalWrt');
-assert.equal(fields[5].children[1], ' (r10.2 · 09ffd36)');
+assert.equal(fields[5].children[1], ' (R10.2 · 09ffd36)');
 assert.equal(fields[6], 'Local Time');
 """
     subprocess.run(['node', '-'], input=javascript, text=True, check=True)

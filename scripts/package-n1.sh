@@ -42,7 +42,17 @@ image_bytes=$(stat -c %s "${images[0]}")
     echo '镜像大小超出 N1 升级程序支持范围，已停止打包。' >&2
     exit 1
 }
-name="immortalwrt-${FIRMWARE_VERSION}-n1-${KERNEL_RELEASE}.img.gz"
+# Use the revision embedded in LuCI. Local builds have no Actions number.
+name="immortalwrt-${FIRMWARE_VERSION}-n1-${KERNEL_RELEASE}"
+if [[ -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+    read -r revision _ < "$project/dist/build-revision.txt"
+    [[ "$revision" =~ ^R[1-9][0-9]*(\.[1-9][0-9]*)?$ ]] || {
+        echo '固件构建编号无效，已停止打包。' >&2
+        exit 1
+    }
+    name+="-$revision"
+fi
+name+=".img.gz"
 gzip -c "${images[0]}" > "$project/dist/release/$name"
 sudo env N1_SYSTEM="$N1_SYSTEM" N1_RESOLVED_ENV="$N1_RESOLVED_ENV" \
     bash "$project/scripts/verify-image.sh" "$project/dist/release/$name"

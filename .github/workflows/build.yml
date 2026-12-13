@@ -179,8 +179,15 @@ jobs:
           [[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]*$ ]]
           [[ "$FIRMWARE_ARTIFACT" =~ ^n1-firmware-${GITHUB_RUN_ID}-([1-9][0-9]*)$ ]]
           build_attempt=${BASH_REMATCH[1]}
-          suffix="r${GITHUB_RUN_NUMBER}"
-          [[ "$build_attempt" == 1 ]] || suffix="${suffix}.${build_attempt}"
+          revision="R${GITHUB_RUN_NUMBER}"
+          [[ "$build_attempt" == 1 ]] || revision+=".${build_attempt}"
+          # Preserve the historical lowercase suffix on same-day tags.
+          suffix="${revision,}"
+          source firmware/build.env
+          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
+          title="N1 · ImmortalWrt ${FIRMWARE_VERSION} · ${revision}"
+          image="firmware/release/immortalwrt-${FIRMWARE_VERSION}-n1-${KERNEL_RELEASE}-${revision}.img.gz"
+          [[ -s "$image" ]] || { echo '固件文件名与构建编号不匹配，已停止发布。' >&2; exit 1; }
           marker="<!-- n1-build: ${FIRMWARE_ARTIFACT} -->"
           selected=''
           for candidate in "$RELEASE_TAG" "${RELEASE_TAG}-${suffix}"; do
@@ -203,8 +210,6 @@ jobs:
           done
           [[ -n "$selected" ]] || { echo '本轮发布标签已被其他构建占用。' >&2; exit 1; }
           RELEASE_TAG=$selected
-          source firmware/build.env
-          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
           {
             printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
             app_version=$(awk -F= '$1=="luci-app-homeproxy" { print $2 }' firmware/resolved-package-versions.txt)
@@ -217,12 +222,12 @@ jobs:
           } > release-notes.md
           if [ "$state" = create ]; then
             gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
-              --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
+              --title "$title" --notes-file release-notes.md
           elif [ "$state" = resume ]; then
-            gh release edit "$RELEASE_TAG" --title "N1 · ImmortalWrt ${FIRMWARE_VERSION}" --notes-file release-notes.md
+            gh release edit "$RELEASE_TAG" --title "$title" --notes-file release-notes.md
           fi
           if [ "$state" != published ]; then
-            gh release upload "$RELEASE_TAG" firmware/release/*.img.gz firmware/release/SHA256SUMS --clobber
+            gh release upload "$RELEASE_TAG" "$image" firmware/release/SHA256SUMS --clobber
           fi
           gh release download "$RELEASE_TAG" --dir verify --pattern '*.img.gz' --pattern SHA256SUMS
           cmp firmware/release/SHA256SUMS verify/SHA256SUMS
