@@ -39,9 +39,9 @@
 
 > 💡 **扩展说明**
 >
-> 当前 `main` 分支的构建配置已包含上述内核模块。已发布固件的预装模块以[各版本发布说明](https://github.com/spadesv/N1-ImmortalWrt/releases)为准。
+> 从 [R23](https://github.com/spadesv/N1-ImmortalWrt/releases/tag/immortalwrt-25.12.2-20261213) 起，固件自带上述内核模块及其依赖。Nikki 插件和 Mihomo 核心可按需另行安装。
 >
-> Nikki 插件和 Mihomo 核心需另行安装。单独升级 HomeProxy 或 sing-box 前，请先确认两者的版本兼容性。
+> 单独升级 HomeProxy 或 sing-box 前，请先确认两者的版本兼容性。
 
 <br>
 
