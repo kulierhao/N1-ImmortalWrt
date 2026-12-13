@@ -211,7 +211,6 @@ jobs:
             core_version=$(awk -F= '$1=="sing-box" { print $2 }' firmware/resolved-package-versions.txt)
             [[ -n "$app_version" && -n "$core_version" ]]
             printf 'Carbon %s · HomeProxy %s · sing-box %s\n\n' "$CARBON_PACKAGE_VERSION" "$app_version" "$core_version"
-            printf '已集成 `kmod-nft-queue`、`kmod-nft-socket`、`kmod-dummy` 及其依赖。\n\n'
             printf '默认地址：`%s` · 用户：`root` · 密码：空\n\n' "$N1_DEFAULT_LAN_IP"
             printf '[安装说明](https://github.com/%s#-刷入-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
             printf '\n%s\n' "$marker"
