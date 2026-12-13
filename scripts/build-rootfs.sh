@@ -110,9 +110,11 @@ done
 [[ -n "$(manifest_version autocore)" ]]
 [[ -n "$(manifest_version coremark)" ]]
 
-for pkg in luci-app-ttyd luci-i18n-ttyd-zh-cn btrfs-progs pv dosfstools e2fsprogs chattr uuidgen losetup tar blkid; do
+for pkg in luci-app-ttyd luci-i18n-ttyd-zh-cn btrfs-progs pv dosfstools e2fsprogs chattr uuidgen losetup tar blkid \
+           ca-bundle firewall4 ucode-mod-digest kmod-inet-diag kmod-netlink-diag kmod-tun \
+           kmod-nft-core kmod-nft-tproxy kmod-nfnetlink kmod-nfnetlink-queue kmod-nft-queue; do
     [[ -n "$(manifest_version "$pkg")" ]] || {
-        echo "Required tool missing in manifest: $pkg" >&2
+        echo "Required package missing in manifest: $pkg" >&2
         exit 1
     }
 done

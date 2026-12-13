@@ -33,7 +33,7 @@ root="$temp/root"
 (cd "$temp/boot"; sha256sum -c "$root/.factory/boot-files.sha256")
 tar -tzf "$root/.factory/rootfs.tar.gz" >/dev/null
 tar -tzf "$root/.factory/boot.tar.gz" >/dev/null
-python3 - "$root/.factory/rootfs.tar.gz" "$root/.factory/boot.tar.gz" "$temp/boot" "$root" <<'PYFACTORY'
+python3 - "$root/.factory/rootfs.tar.gz" "$root/.factory/boot.tar.gz" "$temp/boot" "$root" "$KERNEL_RELEASE" <<'PYFACTORY'
 import sys,tarfile
 from pathlib import Path
 with tarfile.open(sys.argv[1]) as archive:
@@ -44,8 +44,25 @@ with tarfile.open(sys.argv[1]) as archive:
              'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
              'www/luci-static/resources/n1/upgrade.js', 'www/luci-static/resources/view/system/flash.js',
              'www/luci-static/resources/ui.js')
+    # APK resolves generic packages. Both boot paths must use the Flippy payload.
+    release = sys.argv[5]
+    config = (Path(sys.argv[3]) / f'config-{release}').read_text().splitlines()
+    root = Path(sys.argv[4])
+    for symbol, module in [('CONFIG_NETFILTER_NETLINK', 'nfnetlink'),
+                           ('CONFIG_NETFILTER_NETLINK_QUEUE', 'nfnetlink_queue'),
+                           ('CONFIG_NFT_QUEUE', 'nft_queue')]:
+        if f'{symbol}=y' in config:
+            continue
+        assert f'{symbol}=m' in config, f'Missing kernel facility: {symbol}'
+        path = f'lib/modules/{release}/kernel/net/netfilter/{module}.ko'
+        assert f'vermagic={release} '.encode() in (root / path).read_bytes(), path
+        files += (path,)
+    for module in ('nfnetlink_queue', 'nft_queue'):
+        path = 'etc/modules.d/' + module.replace('_', '-')
+        assert module in (root / path).read_text().split(), path
+        files += (path,)
     for item in sorted(map(archive.getmember, files), key=lambda member: member.offset):
-        assert archive.extractfile(item).read() == (Path(sys.argv[4]) / item.name).read_bytes(), item.name
+        assert archive.extractfile(item).read() == (root / item.name).read_bytes(), item.name
     assert not any(n.startswith(('root/.ssh','root/.ash_history','etc/dropbear/dropbear_','etc/ssh/ssh_host_')) for n in names)
     wrong = [(m.name, m.uid, m.gid) for m in archive if m.uid != 0 or m.gid != 0]
     assert not wrong, 'Unexpected factory file owners: ' + repr(wrong[:10])
