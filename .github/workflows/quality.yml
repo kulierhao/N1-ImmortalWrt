@@ -31,7 +31,7 @@ jobs:
       - name: 准备源码检查环境
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-yaml fakeroot zstd
+          sudo apt-get install -y python3-yaml zstd
 
       - name: 检查源码
         run: bash scripts/check-source.sh
