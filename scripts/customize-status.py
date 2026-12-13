@@ -54,16 +54,12 @@ def catalog(messages):
     return blob
 
 
-def build_revision(source, run_number='', run_attempt=''):
+def build_revision(source, number=''):
     short_hash = source[:7] if re.fullmatch(r'[0-9a-f]{40}', source) else ''
-    if run_number:
-        if not (re.fullmatch(r'[1-9][0-9]*', run_number) and
-                re.fullmatch(r'[1-9][0-9]*', run_attempt) and short_hash):
-            raise ValueError('Invalid Actions build identity')
-        revision = 'R' + run_number
-        if run_attempt != '1':
-            revision += '.' + run_attempt
-        return revision + ' · ' + short_hash
+    if number:
+        if not (short_hash and re.fullmatch(r'[1-9][0-9]*(?:\.[1-9][0-9]*)?', number)):
+            raise ValueError('Invalid firmware revision')
+        return f'R{number} · {short_hash}'
     return short_hash or 'local'
 
 
@@ -81,8 +77,7 @@ def version_luci_header(source, revision):
 def customize(root):
     metadata = root / 'etc/n1-build'
     revision = build_revision((metadata / 'source-commit').read_text().strip(),
-                              os.environ.get('N1_BUILD_NUMBER', ''),
-                              os.environ.get('GITHUB_RUN_ATTEMPT', ''))
+                              os.environ.get('N1_BUILD_NUMBER', ''))
     path = root / 'www/luci-static/resources/view/status/include/10_system.js'
     original = path.read_bytes()
     text = original.decode()

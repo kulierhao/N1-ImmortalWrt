@@ -42,11 +42,11 @@ image_bytes=$(stat -c %s "${images[0]}")
     echo '镜像大小超出 N1 升级程序支持范围，已停止打包。' >&2
     exit 1
 }
-# Use the revision embedded in LuCI. Local builds have no Actions number.
+# The package name must agree with the revision already embedded in LuCI.
 name="immortalwrt-${FIRMWARE_VERSION}-n1-${KERNEL_RELEASE}"
-if [[ -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+if [[ -n "${N1_BUILD_NUMBER:-}" || -n "${GITHUB_RUN_NUMBER:-}" ]]; then
     read -r revision _ < "$project/dist/build-revision.txt"
-    [[ "$revision" =~ ^R[1-9][0-9]*(\.[1-9][0-9]*)?$ ]] || {
+    [[ "$revision" =~ ^R[1-9][0-9]*(\.[1-9][0-9]*)?$ && "$revision" == "R${N1_BUILD_NUMBER:-}" ]] || {
         echo '固件构建编号无效，已停止打包。' >&2
         exit 1
     }

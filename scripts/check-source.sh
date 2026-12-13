@@ -31,7 +31,10 @@ for path in [*Path('files').rglob('*.json'), *Path('config').rglob('*.json')]:
 w = yaml.load(Path('.github/workflows/build.yml').read_text(), Loader=yaml.BaseLoader)
 assert set(w['on']) == {'workflow_dispatch'}, 'Only manual builds are allowed'
 inputs = w['on']['workflow_dispatch']['inputs']
-assert set(inputs) == {'publish', 'kernel_series'}
+assert set(inputs) == {'publish', 'kernel_series', 'update_type'}
+update = inputs['update_type']
+assert update['type'] == 'choice' and update['required'] == 'true'
+assert update['default'] == '正式更新' and update['options'] == ['正式更新', '修订更新']
 assert inputs['publish']['default'] == 'false'
 selector = inputs['kernel_series']
 resolver = runpy.run_path('scripts/resolve-upstreams.py')
