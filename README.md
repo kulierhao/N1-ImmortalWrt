@@ -6,6 +6,7 @@
   <p><em>基于 ImmortalWrt 稳定版，专为斐讯 N1 深度定制的旁路由固件</em></p>
 
   <a href="https://github.com/immortalwrt/immortalwrt"><img src="https://img.shields.io/badge/ImmortalWrt-25.12.2-blue.svg?style=flat-square" alt="ImmortalWrt"></a>
+  <a href="https://github.com/unifreq/openwrt_packit"><img src="https://img.shields.io/badge/Kernel-6.12.121--flippy--95%2Bo-orange.svg?style=flat-square" alt="Kernel 6.12.121-flippy-95+o"></a>
   <a href="https://github.com/unifreq/openwrt_packit"><img src="https://img.shields.io/badge/Kernel-6.18.67--flippy--95%2B-orange.svg?style=flat-square" alt="Kernel 6.18.67-flippy-95+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-green.svg?style=flat-square" alt="License"></a>
 
@@ -22,7 +23,7 @@
 | 📦 新构建版本 | 详情 | 🔑 登录信息 | 详情 |
 | :--- | :--- | :--- | :--- |
 | **系统** | ImmortalWrt 25.12.2 | **管理页面** | [http://192.168.2.253](http://192.168.2.253) |
-| **内核** | 6.18.67（Flippy-95+） | **用户名** | `root` |
+| **内核** | 6.12.121（Flippy-95+o）<br>6.18.67（Flippy-95+） | **用户名** | `root` |
 | **主题** | Carbon 1.2.4-r1 | **密码** | *(空)* 首登后设置 |
 
 <br>
@@ -39,9 +40,7 @@
 
 > 💡 **扩展说明**
 >
-> 从 [R23](https://github.com/spadesv/N1-ImmortalWrt/releases/tag/immortalwrt-25.12.2-20261213) 起，固件自带上述内核模块及其依赖。Nikki 插件和 Mihomo 核心可按需另行安装。
->
-> R24 及后续版本预装 WireGuard、dae 和 daed 所需的内核依赖。需要使用时，可在 LuCI 软件包管理中按需安装 `luci-proto-wireguard`、`luci-app-dae` 或 `luci-app-daed`。
+> 从 [R24 · 6.12](https://github.com/spadesv/N1-ImmortalWrt/releases/tag/immortalwrt-25.12.2-6.12-20261214-r24) 和 [R24 · 6.18](https://github.com/spadesv/N1-ImmortalWrt/releases/tag/immortalwrt-25.12.2-6.18-20261214-r24) 起，固件预装 WireGuard、dae 和 daed 所需的内核依赖。需要使用时，可在 LuCI 软件包管理中按需安装 `luci-proto-wireguard`、`luci-app-dae` 或 `luci-app-daed`。
 >
 > 单独升级 HomeProxy 或 sing-box 前，请先确认两者的版本兼容性。
 
