@@ -3,5 +3,11 @@ luci-i18n-homeproxy-zh-cn
 sing-box
 # SagerNet's OpenWrt APK also depends on NFQUEUE.
 kmod-nft-queue
+# Keep Nikki's kernel dependencies even if HomeProxy and sing-box are removed.
+# kmod-tun is common. kmod-nft-socket pulls in kmod-nf-socket.
+kmod-inet-diag
+kmod-nft-tproxy
+kmod-nft-socket
+kmod-dummy
 coremark
 autocore

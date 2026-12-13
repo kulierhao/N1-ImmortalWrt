@@ -34,8 +34,9 @@ with tarfile.open(fileobj=io.BytesIO(data[f'boot-{release}.tar.gz'])) as boot:
     config = boot.extractfile(f'config-{release}').read().decode()
 config = dict(line.split('=', 1) for line in config.splitlines() if line.startswith('CONFIG_') and '=' in line)
 needed = {'CONFIG_BLK_DEV_LOOP': 'loop', 'CONFIG_NF_TABLES': 'nf_tables', 'CONFIG_NFT_TPROXY': 'nft_tproxy',
-          'CONFIG_NFT_SOCKET': 'nft_socket', 'CONFIG_NF_TPROXY_IPV4': 'nf_tproxy_ipv4',
-          'CONFIG_NF_SOCKET_IPV4': 'nf_socket_ipv4', 'CONFIG_NFT_REDIR': 'nft_redir',
+          'CONFIG_NFT_SOCKET': 'nft_socket', 'CONFIG_NFT_REDIR': 'nft_redir',
+          'CONFIG_NF_TPROXY_IPV4': 'nf_tproxy_ipv4', 'CONFIG_NF_TPROXY_IPV6': 'nf_tproxy_ipv6',
+          'CONFIG_NF_SOCKET_IPV4': 'nf_socket_ipv4', 'CONFIG_NF_SOCKET_IPV6': 'nf_socket_ipv6',
           'CONFIG_NFT_MASQ': 'nft_masq', 'CONFIG_TUN': 'tun', 'CONFIG_DUMMY': 'dummy',
           'CONFIG_NETFILTER_NETLINK': 'nfnetlink',
           'CONFIG_NETFILTER_NETLINK_QUEUE': 'nfnetlink_queue',

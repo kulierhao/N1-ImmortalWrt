@@ -40,7 +40,7 @@ with tarfile.open(sys.argv[1]) as archive:
     names=set(archive.getnames())
     assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
     assert archive.extractfile('etc/shadow').read().splitlines()[0].split(b':')[1] == b''
-    files = ('etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common',
+    files = ('etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common',
              'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
              'www/luci-static/resources/n1/upgrade.js', 'www/luci-static/resources/view/system/flash.js',
              'www/luci-static/resources/ui.js')
@@ -48,18 +48,36 @@ with tarfile.open(sys.argv[1]) as archive:
     release = sys.argv[5]
     config = (Path(sys.argv[3]) / f'config-{release}').read_text().splitlines()
     root = Path(sys.argv[4])
-    for symbol, module in [('CONFIG_NETFILTER_NETLINK', 'nfnetlink'),
-                           ('CONFIG_NETFILTER_NETLINK_QUEUE', 'nfnetlink_queue'),
-                           ('CONFIG_NFT_QUEUE', 'nft_queue')]:
+    modules = {
+        'CONFIG_NETFILTER_NETLINK': 'net/netfilter/nfnetlink',
+        'CONFIG_NETFILTER_NETLINK_QUEUE': 'net/netfilter/nfnetlink_queue',
+        'CONFIG_NFT_QUEUE': 'net/netfilter/nft_queue',
+        'CONFIG_NFT_SOCKET': 'net/netfilter/nft_socket',
+        'CONFIG_NFT_TPROXY': 'net/netfilter/nft_tproxy',
+        'CONFIG_NF_SOCKET_IPV4': 'net/ipv4/netfilter/nf_socket_ipv4',
+        'CONFIG_NF_SOCKET_IPV6': 'net/ipv6/netfilter/nf_socket_ipv6',
+        'CONFIG_NF_TPROXY_IPV4': 'net/ipv4/netfilter/nf_tproxy_ipv4',
+        'CONFIG_NF_TPROXY_IPV6': 'net/ipv6/netfilter/nf_tproxy_ipv6',
+        'CONFIG_TUN': 'drivers/net/tun',
+        'CONFIG_DUMMY': 'drivers/net/dummy',
+    }
+    for symbol, module in modules.items():
         if f'{symbol}=y' in config:
             continue
         assert f'{symbol}=m' in config, f'Missing kernel facility: {symbol}'
-        path = f'lib/modules/{release}/kernel/net/netfilter/{module}.ko'
+        path = f'lib/modules/{release}/kernel/{module}.ko'
         assert f'vermagic={release} '.encode() in (root / path).read_bytes(), path
         files += (path,)
-    for module in ('nfnetlink_queue', 'nft_queue'):
-        path = 'etc/modules.d/' + module.replace('_', '-')
-        assert module in (root / path).read_text().split(), path
+    autoload = {
+        'nfnetlink-queue': {'nfnetlink_queue'},
+        'nft-queue': {'nft_queue'},
+        'nf-socket': {'nf_socket_ipv4', 'nf_socket_ipv6'},
+        'nft-socket': {'nft_socket'},
+        '34-dummy': {'dummy numdummies=0'},
+    }
+    for name, entries in autoload.items():
+        path = 'etc/modules.d/' + name
+        assert set((root / path).read_text().splitlines()) == entries, path
         files += (path,)
     for item in sorted(map(archive.getmember, files), key=lambda member: member.offset):
         assert archive.extractfile(item).read() == (root / item.name).read_bytes(), item.name
@@ -89,8 +107,7 @@ cmp "$project/files/common/etc/hotplug.d/block/10-mount" "$root/etc/hotplug.d/bl
 cmp "$project/files/common/etc/n1-build/identity.json" "$root/etc/n1-build/identity.json"
 cmp "$project/NOTICE" "$root/usr/share/n1/NOTICE"
 [[ ! -e "$root/usr/sbin/openwrt-update-amlogic" && ! -e "$root/usr/sbin/openwrt-ddbr" ]]
-modules=(nft_tproxy nft_socket nf_tproxy_ipv4 nf_socket_ipv4 tun
-         nf_flow_table nf_flow_table_inet nft_flow_offload)
+modules=(nf_flow_table nf_flow_table_inet nft_flow_offload)
 for module in "${modules[@]}"; do
     found=$(find "$root/lib/modules/$KERNEL_RELEASE/kernel" -type f -name "$module.ko" -print -quit)
     [[ -n "$found" ]]

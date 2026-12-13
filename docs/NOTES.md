@@ -18,7 +18,13 @@
 
 出厂固件构建检查会拒绝 Docker、AdGuardHome、晶晨宝盒应用、PPP 拨号及旧卸载加速面板等无关组件或残留目录；首次启动脚本禁止创建 Docker 应用目录。只针对已确认的无用组件进行清理，保留 Flippy 内核和 N1 正常运行所需的模块与依赖。
 
-保留官方包签名验证。通用内核模块由配套 Flippy 模块替换，设备端通用 kmods 源禁用。为兼容声明 NFQUEUE 依赖的软件包，构建时预装 `kmod-nft-queue` 及其依赖 `kmod-nfnetlink-queue`，并核验 Flippy 内核及出厂归档中的对应模块。Carbon 版本、APK 哈希和签名在**构建时**固定，运行时 world 不写死 `=版本`。通过本地签名 APK 安装后，APK 有可能自动登记 `luci-theme-carbon><Q1...` 校验和约束；这不是固定版本号，Carbon 原生更新器通过 `apk add` 新签名 APK 替换它。最终镜像检查同时允许无约束名称和这种原生校验和约束，拒绝固定版本。Carbon 公钥由主题包保存在 `/usr/share/carbon/keys/`，更新器通过 `--keys-dir` 独立验签，不将第三方公钥全局信任到 `/etc/apk/keys`。保留配置的固件升级会拒绝隐式降级已单独更新过的 Carbon；用户可重新构建包含新版 Carbon 的固件。删除 Argon 包与其专用的软件管理页补丁。
+保留官方包签名验证。构建时由 ImageBuilder 解析 APK 依赖，打包时用匹配的 Flippy 模块替换通用模块，设备端禁用通用 kmods 源。构建检查覆盖软件包清单、内核模块版本、启动加载配置及出厂归档。
+
+- NFQUEUE 预装 `kmod-nft-queue` 及其依赖 `kmod-nfnetlink-queue`。
+- 为方便后装 Nikki，预装 `kmod-nft-socket`、其依赖 `kmod-nf-socket` 和 `kmod-dummy`，并将已有的 `kmod-inet-diag`、`kmod-nft-tproxy` 和 `kmod-tun` 作为独立安装项保留。`dummy` 模块以 `numdummies=0` 加载，避免开机创建多余的 `dummy0` 接口。
+- 固件仍内置 HomeProxy 和 sing-box。Nikki、Mihomo 及 `yq` 等用户态依赖按需另装。
+
+Carbon 版本、APK 哈希和签名在**构建时**固定，运行时 world 不写死 `=版本`。通过本地签名 APK 安装后，APK 有可能自动登记 `luci-theme-carbon><Q1...` 校验和约束；这不是固定版本号，Carbon 原生更新器通过 `apk add` 新签名 APK 替换它。最终镜像检查同时允许无约束名称和这种原生校验和约束，拒绝固定版本。Carbon 公钥由主题包保存在 `/usr/share/carbon/keys/`，更新器通过 `--keys-dir` 独立验签，不将第三方公钥全局信任到 `/etc/apk/keys`。保留配置的固件升级会拒绝隐式降级已单独更新过的 Carbon；用户可重新构建包含新版 Carbon 的固件。删除 Argon 包与其专用的软件管理页补丁。
 
 LuCI 温度和频率使用原生 rpcd、autocore 和 sysfs。SSH 不加入额外状态横幅。LuCI 概览在内核版本下方显示“固件维护 / Firmware Maintainer”。SpadesV 链接项目主页，括号内显示固件工作流的运行编号和项目提交的前七位。以第 10 次工作流运行为例，首次执行显示 `r10`，重跑并重新构建镜像时依次显示 `r10.2`、`r10.3`。仅重跑发布步骤会沿用已构建镜像的编号。升级和配置恢复均保留目标固件的构建信息。
 

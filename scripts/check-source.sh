@@ -47,7 +47,10 @@ assert w['jobs']['release']['needs'] == 'build'
 assert w['jobs']['release']['if'] == "inputs.publish && github.ref == 'refs/heads/main'"
 packages = Path('config/common.packages').read_text() + Path('config/immortalwrt/packages.txt').read_text()
 assert 'luci-app-amlogic' not in packages
-assert 'autocore' in packages
+requested = {pkg for line in packages.splitlines() for pkg in line.partition('#')[0].split()}
+assert {'autocore', 'luci-app-homeproxy', 'sing-box', 'kmod-nft-queue', 'kmod-inet-diag',
+        'kmod-nft-tproxy', 'kmod-nft-socket', 'kmod-tun', 'kmod-dummy'} <= requested
+assert requested.isdisjoint({'nikki', 'luci-app-nikki', 'mihomo', 'mihomo-meta', 'mihomo-alpha'})
 assert not Path('scripts/create-upgrade.py').exists()
 assert not Path('scripts/clean-updater.py').exists()
 assert 'upgrade.tar' not in Path('.github/workflows/build.yml').read_text()

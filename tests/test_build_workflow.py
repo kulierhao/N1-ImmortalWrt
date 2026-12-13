@@ -104,6 +104,8 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
         notes = (base / 'release-notes.md').read_text()
         assert '6.18.66-flippy-95+' in notes
         assert f'<!-- n1-build: n1-firmware-123-{build_attempt} -->' in notes
+        for package in ('kmod-nft-queue', 'kmod-nft-socket', 'kmod-dummy'):
+            assert f'`{package}`' in notes, package
         assert '默认地址：`192.168.5.253`' in notes
 
 

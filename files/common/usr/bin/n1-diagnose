@@ -25,11 +25,12 @@ for key in routing_mode routing_port proxy_mode ipv6_support; do
 done
 printf '\n== Service and package versions ==\n'
 /etc/init.d/"$PROXY_SERVICE" status
-apk list --installed 2>/dev/null | grep -E '^(sing-box|luci-app-homeproxy|luci-i18n-homeproxy-zh-cn|kmod-nfnetlink-queue|kmod-nft-queue)[ -]'
+apk list --installed 2>/dev/null | grep -E '^(sing-box|luci-app-homeproxy|luci-i18n-homeproxy-zh-cn|kmod-(nfnetlink-queue|nft-queue|inet-diag|nf-socket|nft-socket|nft-tproxy|tun|dummy))[ -]'
 printf '\n== Firewall validation ==\n'
 fw4 check
 printf '\n== Kernel facilities ==\n'
-for module in nf_tables nfnetlink nfnetlink_queue nft_queue nft_tproxy nft_socket nf_tproxy_ipv4 nf_socket_ipv4 tun; do
+for module in nf_tables nfnetlink nfnetlink_queue nft_queue nft_tproxy nft_socket \
+              nf_tproxy_ipv4 nf_tproxy_ipv6 nf_socket_ipv4 nf_socket_ipv6 tun dummy; do
     [ ! -d "/sys/module/$module" ] || echo "$module: present"
 done
 printf '\n== Forwarding / redirects ==\n'

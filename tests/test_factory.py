@@ -4,6 +4,7 @@
 """Build and verify factory archives using ordinary temporary files."""
 import os
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -12,7 +13,9 @@ with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)/'root';boot=Path(tmp)/'boot';root.mkdir();boot.mkdir()
     # Match Flippy's trimmed rootfs, where an unused /opt is absent.
     for name in ['root','etc','bin','sbin','lib','usr','www']:(root/name).mkdir()
-    files=['usr/bin/sing-box','usr/sbin/emmc','usr/sbin/n1-install','sbin/firstboot',
+    files=['etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1',
+           'etc/rc.common', 'etc/rc.local.orig',
+           'usr/bin/sing-box','usr/sbin/emmc','usr/sbin/n1-install','sbin/firstboot',
            'etc/init.d/n1-hardware','usr/libexec/n1/network-sync.sh','lib/modules/test/kernel/example.ko',
            'usr/libexec/n1/upgrade','usr/libexec/n1/backup','usr/libexec/n1/packages.sh',
            'usr/libexec/n1/mounts.sh','etc/hotplug.d/block/10-mount',
@@ -22,11 +25,37 @@ with tempfile.TemporaryDirectory() as tmp:
            'etc/n1-build/source-commit','etc/n1-build/apk-keys.sha256','usr/share/n1/NOTICE']
     for name in files:
         p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b'factory fixture')
+    (root/'etc/shadow').write_text('root::0:0:99999:7:::\n')
+    # Exercise both built-ins and loadable modules using the image verifier below.
+    (boot/'config-test').write_text(
+        'CONFIG_NETFILTER_NETLINK=y\nCONFIG_NETFILTER_NETLINK_QUEUE=y\nCONFIG_NFT_QUEUE=y\n'
+        'CONFIG_NFT_SOCKET=m\nCONFIG_NF_SOCKET_IPV4=m\nCONFIG_NF_SOCKET_IPV6=m\n'
+        'CONFIG_NFT_TPROXY=y\nCONFIG_NF_TPROXY_IPV4=y\nCONFIG_NF_TPROXY_IPV6=y\n'
+        'CONFIG_TUN=y\nCONFIG_DUMMY=m\n')
+    modules = root/'lib/modules/test/kernel'
+    for module in ('drivers/net/dummy', 'net/netfilter/nft_socket',
+                   'net/ipv4/netfilter/nf_socket_ipv4', 'net/ipv6/netfilter/nf_socket_ipv6'):
+        path = modules/(module + '.ko')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'vermagic=test SMP')
+    load = root/'etc/modules.d'
+    load.mkdir()
+    (load/'nfnetlink-queue').write_text('nfnetlink_queue\n')
+    (load/'nft-queue').write_text('nft_queue\n')
+    (load/'nf-socket').write_text('nf_socket_ipv4\nnf_socket_ipv6\n')
+    (load/'nft-socket').write_text('nft_socket\n')
+    (load/'34-dummy').write_text('dummy\n')
+    build = (project/'scripts/build-rootfs.sh').read_text()
+    setup = build[build.index('dummy="$tree/'):].split('\n\n', 1)[0]
+    subprocess.run(['bash', '-euc', setup], env={**os.environ, 'tree': str(root)}, check=True)
+    assert (load/'34-dummy').read_text() == 'dummy numdummies=0\n'
     for name in ['etc/dropbear/dropbear_ed25519_host_key','etc/uhttpd.key','etc/urandom.seed']:
         p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b'must not be inherited')
     for name in ['zImage','uInitrd','dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb']:
         p=boot/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b'\0'*8+bytes.fromhex('00000801'))
-    subprocess.run(['bash',str(project/'scripts/create-factory.sh'),str(root),str(boot)],check=True,stdout=subprocess.DEVNULL)
+    # Model the root-owned target filesystem on an unprivileged test runner.
+    subprocess.run(['bash', project/'scripts/create-factory.sh', root, boot], check=True,
+                   env={**os.environ, 'TAR_OPTIONS': '--owner=0 --group=0'}, stdout=subprocess.DEVNULL)
     factory=root/'.factory'
     assert (factory/'boot-mode').read_text().strip()=='0'
     with tarfile.open(factory/'rootfs.tar.gz') as archive:
@@ -39,7 +68,18 @@ with tempfile.TemporaryDirectory() as tmp:
     system_paths = {line.split('  ', 1)[1] for line in (factory/'system-files.sha256').read_text().splitlines()}
     assert {'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
             'www/luci-static/resources/n1/upgrade.js'} <= system_paths
+    verify = (project/'scripts/verify-image.sh').read_text().split("<<'PYFACTORY'\n", 1)[1].split('\nPYFACTORY', 1)[0]
+    command = [sys.executable, '-c', verify, factory/'rootfs.tar.gz', factory/'boot.tar.gz', boot, root, 'test']
+    subprocess.run(command, check=True)
+    for path, invalid in [(modules/'drivers/net/dummy.ko', b'vermagic=wrong SMP'),
+                          (modules/'net/netfilter/nft_socket.ko', b'vermagic=test SMP changed'),
+                          (load/'34-dummy', b'dummy\n')]:
+        original = path.read_bytes()
+        path.write_bytes(invalid)
+        rejected = subprocess.run(command, capture_output=True, text=True)
+        assert rejected.returncode and str(path.relative_to(root)) in rejected.stderr, rejected.stderr
+        path.write_bytes(original)
     (factory/'boot.tar.gz').write_bytes(b'corrupt')
     r=subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=factory,capture_output=True)
     assert r.returncode!=0
-print('Factory generation, identity exclusion, boot mode and corruption checks passed.')
+print('Factory generation, identity exclusion, boot mode, proxy modules and corruption checks passed.')

@@ -161,6 +161,11 @@ for command in commands:
 assert any(target_file(root / folder / 'libz.so.1') for folder in ('lib', 'usr/lib')), \
     'zlib required by bundled module tools'
 world = (root / 'etc/apk/world').read_text().splitlines()
+# These packages must survive removal of either bundled proxy package.
+kernel_requests = {'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun',
+                   'kmod-nft-socket', 'kmod-dummy', 'kmod-nft-queue'}
+missing = kernel_requests - {re.split(r'[=<>~@]', line, 1)[0] for line in world}
+assert not missing, f'Missing direct APK requirements: {sorted(missing)}'
 carbon_version = settings['CARBON_PACKAGE_VERSION']
 # APK can store a locally installed, signed APK as a checksum world constraint
 # (name><Q1...). That is not a version pin: Carbon's original updater uses

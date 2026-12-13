@@ -111,8 +111,9 @@ done
 [[ -n "$(manifest_version coremark)" ]]
 
 for pkg in luci-app-ttyd luci-i18n-ttyd-zh-cn btrfs-progs pv dosfstools e2fsprogs chattr uuidgen losetup tar blkid \
-           ca-bundle firewall4 ucode-mod-digest kmod-inet-diag kmod-netlink-diag kmod-tun \
-           kmod-nft-core kmod-nft-tproxy kmod-nfnetlink kmod-nfnetlink-queue kmod-nft-queue; do
+           ca-bundle curl firewall4 ip-full ucode-mod-digest kmod-inet-diag kmod-netlink-diag kmod-tun \
+           kmod-nft-core kmod-nf-tproxy kmod-nft-tproxy kmod-nf-socket kmod-nft-socket kmod-dummy \
+           kmod-nfnetlink kmod-nfnetlink-queue kmod-nft-queue; do
     [[ -n "$(manifest_version "$pkg")" ]] || {
         echo "Required package missing in manifest: $pkg" >&2
         exit 1
@@ -125,6 +126,12 @@ tree="$work/rootfs-audit"
 [[ ! -e "$tree" ]] || { echo "Fresh work directory required: $tree exists" >&2; exit 1; }
 mkdir -p "$tree"
 tar -xzf "${roots[0]}" -C "$tree"
+
+# Register the dummy driver without creating an unused dummy0 on every boot.
+# Nikki creates its own named device on demand.
+dummy="$tree/etc/modules.d/34-dummy"
+[[ "$(cat "$dummy")" == dummy ]] || { echo 'Unexpected kmod-dummy autoload entry' >&2; exit 1; }
+printf '%s\n' 'dummy numdummies=0' > "$dummy"
 
 # Preserve the tested default fallback when the configured hostname is empty.
 # Patch the unpacked rootfs, not upstream LuCI or the entire init script.
