@@ -22,7 +22,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
-KERNEL_SERIES = ("6.18", "6.12", "6.1")
+KERNEL_SERIES = ("6.18", "6.12")
 DEFAULT_KERNEL_SERIES = KERNEL_SERIES[0]
 FIRMWARE_INDEX = "https://downloads.immortalwrt.org/releases/"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")

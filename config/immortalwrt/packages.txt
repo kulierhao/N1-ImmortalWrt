@@ -9,5 +9,11 @@ kmod-inet-diag
 kmod-nft-tproxy
 kmod-nft-socket
 kmod-dummy
+# Kernel dependencies only. Users install VPN tools, dae/daed and LuCI apps.
+kmod-wireguard
+kmod-sched-core
+kmod-sched-bpf
+kmod-xdp-sockets-diag
+kmod-veth
 coremark
 autocore

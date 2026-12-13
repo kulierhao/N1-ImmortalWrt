@@ -12,6 +12,7 @@ from ipaddress import IPv4Address
 from pathlib import Path
 
 from check_carbon_updater import check_carbon_updater
+from network_deps import check_defaults
 
 root = Path(sys.argv[1]).absolute()
 report = Path(sys.argv[2])
@@ -161,6 +162,7 @@ for command in commands:
 assert any(target_file(root / folder / 'libz.so.1') for folder in ('lib', 'usr/lib')), \
     'zlib required by bundled module tools'
 world = (root / 'etc/apk/world').read_text().splitlines()
+check_defaults(root)
 # These packages must survive removal of either bundled proxy package.
 kernel_requests = {'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun',
                    'kmod-nft-socket', 'kmod-dummy', 'kmod-nft-queue'}

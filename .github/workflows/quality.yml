@@ -31,29 +31,30 @@ jobs:
       - name: 准备源码检查环境
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-yaml zstd
+          sudo apt-get install -y python3-yaml zstd kmod
 
       - name: 检查源码
         run: bash scripts/check-source.sh
 
-      - name: 校验三个 Flippy 系列的 N1 内核包
+      - name: 校验 6.18 和 6.12 系列的 N1 内核包
         id: pins
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           export N1_RESOLVED_ENV="$GITHUB_WORKSPACE/.work/resolved.env"
-          for series in 6.18 6.12 6.1; do
+          for series in 6.18 6.12; do
             python3 scripts/resolve-upstreams.py --kernel-series "$series"
             source "$N1_RESOLVED_ENV"
             python3 scripts/check-kernel.py ".work/kernel-$KERNEL_VERSION.tar.gz" "dist/kernel-audit-$series.json"
           done
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
+          python3 tests/test_network_deps.py dist/kernel-audit-*.json
 
       - name: 校验可选网络组件的 APK 依赖
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] ||
              ! git diff --quiet HEAD^ HEAD -- config scripts/check-kernel.py scripts/network_deps.py \
-                   scripts/build-rootfs.sh tests/test_network_feeds.sh .github/workflows/quality.yml; then
+                   scripts/build-rootfs.sh tests/test_network_feeds.sh tests/test_network_deps.py .github/workflows/quality.yml; then
             bash tests/test_network_feeds.sh
           fi
 

@@ -53,7 +53,7 @@ kernel = {"tag_name": "kernel_flippy", "draft": False, "prerelease": False,
 selected = module.select_kernel(kernel)
 assert selected["version"] == "6.18.100"
 assert selected["sha256"] == "a"*64
-for series, latest in (("6.1", "6.1.100"), ("6.12", "6.12.200"), ("6.18", "6.18.100")):
+for series, latest in (("6.12", "6.12.200"), ("6.18", "6.18.100")):
     picked = module.select_kernel(kernel, series)
     assert picked["version"] == latest
     assert picked["url"] == f"https://github.com/ophub/kernel/releases/download/kernel_flippy/{latest}.tar.gz"
@@ -66,7 +66,7 @@ for series, latest in (("6.1", "6.1.100"), ("6.12", "6.12.200"), ("6.18", "6.18.
             pass
         else:
             raise AssertionError(f"Accepted unavailable Flippy series: {series}")
-for unsupported in ("", "6", "6.10", "6.19", "6.1.*"):
+for unsupported in ("", "6", "6.1", "6.10", "6.19", "6.1.*"):
     try:
         module.select_kernel(kernel, unsupported)
     except ValueError:

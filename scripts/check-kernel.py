@@ -91,7 +91,7 @@ def network_audit(mods, members, feature):
     if feature == 'wireguard' and flags['NET_UDP_TUNNEL'] == 'm':
         pending.append('ip6_udp_tunnel')
     index = {name.replace('-', '_'): item for name, item in members.items()}
-    checked = {}
+    checked, hashes = {}, {}
     while pending:
         name = pending.pop().replace('-', '_')
         if name in checked:
@@ -101,6 +101,7 @@ def network_audit(mods, members, feature):
             failures.append('missing:' + name)
             continue
         payload = mods.extractfile(index[name]).read()
+        hashes[Path(index[name].name).name] = hashlib.sha256(payload).hexdigest()
         if f'vermagic={release} '.encode() not in payload:
             failures.append('vermagic:' + name)
         dep = re.search(rb'\x00depends=([a-zA-Z0-9_,.-]*)\x00', payload)
@@ -109,12 +110,15 @@ def network_audit(mods, members, feature):
         elif dep[1]:
             checked[name] = dep[1].decode('ascii').split(',')
             pending.extend(checked[name])
-    return {'flags': flags, 'dependencies': checked, 'issues': sorted(failures)}
+    return {'flags': flags, 'dependencies': checked, 'module_sha256': hashes, 'issues': sorted(failures)}
 
 
 with tarfile.open(fileobj=io.BytesIO(data[f'modules-{release}.tar.gz'])) as mods:
     members = {Path(m.name).stem: m for m in mods if m.isfile() and m.name.endswith('.ko')}
     network = {key: network_audit(mods, members, key) for key in network_modules}
+    for feature, audit in network.items():
+        if audit['issues']:
+            raise SystemExit(f"{release}: unsupported {feature} dependencies: {audit['issues']}")
     for symbol, module in needed.items():
         assert config.get(symbol) in ('y', 'm'), f'Missing kernel facility: {symbol}'
         if config[symbol] == 'm':

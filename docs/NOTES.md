@@ -4,7 +4,7 @@
 
 - 系统：构建时自动选择 ImmortalWrt **25.12.x 最新稳定维护版**的官方 armsr/armv8 ImageBuilder，并核验官方 SHA256；不自动跳大版本或选 SNAPSHOT。
 - 打包：构建时解析 Flippy `openwrt_packit/master` 最新 Git 提交并固定本次 checkout；沿用项目针对 N1 的精简和保护补丁，若上游结构变更不匹配则停止构建。
-- 内核：手动构建时可选 **6.18**（默认）、**6.12** 或 **6.1**。每次只从 `ophub/kernel` 的 `kernel_flippy` 发布中选取所选系列补丁号最大的正式包，读取归档中的完整内核版本，并校验 SHA256、配套模块和 N1 设备树。所选系列缺包或校验失败时停止构建。
+- 内核：手动构建时可选 **6.18**（默认）或 **6.12**。每次只从 `ophub/kernel` 的 `kernel_flippy` 发布中选取所选系列补丁号最大的正式包，读取归档中的完整内核版本，并校验 SHA256、配套模块和 N1 设备树。所选系列缺包或校验失败时停止构建。
 - 软件：HomeProxy 和 sing-box 使用本次选定 ImmortalWrt 正式版对应的软件源及依赖解析结果，保存准确安装版本；Carbon 取稳定 APK，校验 SHA256 并使用独立固定的公钥验证签名；Bootstrap 作为备用主题。
 - Btrfs firstboot：沿用 ophub 的恢复脚本，保留文件内来源与许可。
 
@@ -24,7 +24,9 @@
 
 - NFQUEUE 预装 `kmod-nft-queue` 及其依赖 `kmod-nfnetlink-queue`。
 - 为方便后装 Nikki，预装 `kmod-nft-socket`、其依赖 `kmod-nf-socket` 和 `kmod-dummy`，并将已有的 `kmod-inet-diag`、`kmod-nft-tproxy` 和 `kmod-tun` 作为独立安装项保留。`dummy` 模块以 `numdummies=0` 加载，避免开机创建多余的 `dummy0` 接口。
-- 固件仍内置 HomeProxy 和 sing-box。Nikki、Mihomo 及 `yq` 等用户态依赖按需另装。
+- WireGuard 预装 `kmod-wireguard`，加密和 UDP 隧道依赖由 APK 解析。dae 与 daed 共用 `kmod-sched-core`、`kmod-sched-bpf`、`kmod-xdp-sockets-diag` 和 `kmod-veth`。
+- 两个内核系列都要通过 eBPF、BTF、流量控制和 WireGuard 检查。构建时核对 Flippy 的模块依赖、版本及文件摘要，校验 USB 系统和 eMMC 出厂归档。新增模块按需加载，保留原有网络启动项。
+- 默认代理仍为 HomeProxy 和 sing-box。WireGuard 工具、dae、daed 及对应 LuCI 组件均需另装。软件源测试在隔离的 APK 数据库中关闭通用 kmods 源后模拟安装，实际隧道和分流功能仍需实机验证。
 
 Carbon 版本、APK 哈希和签名在**构建时**固定，运行时 world 不写死 `=版本`。通过本地签名 APK 安装后，APK 有可能自动登记 `luci-theme-carbon><Q1...` 校验和约束；这不是固定版本号，Carbon 原生更新器通过 `apk add` 新签名 APK 替换它。最终镜像检查同时允许无约束名称和这种原生校验和约束，拒绝固定版本。Carbon 公钥由主题包保存在 `/usr/share/carbon/keys/`，更新器通过 `--keys-dir` 独立验签，不将第三方公钥全局信任到 `/etc/apk/keys`。保留配置的固件升级会拒绝隐式降级已单独更新过的 Carbon；用户可重新构建包含新版 Carbon 的固件。删除 Argon 包与其专用的软件管理页补丁。
 

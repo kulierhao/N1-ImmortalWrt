@@ -15,7 +15,6 @@ on:
         options:
           - '6.18'
           - '6.12'
-          - '6.1'
       publish:
         description: 发布正式固件
         type: boolean
@@ -107,6 +106,7 @@ jobs:
           python3 tests/test_maintenance.py .work/flippy
           python3 tests/test_status.py
           python3 tests/test_factory.py
+          python3 tests/test_network_deps.py
           python3 tests/test_upgrade.py
           python3 tests/test_packages.py
           python3 tests/test_native_flash.py

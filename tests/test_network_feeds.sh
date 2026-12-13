@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 # Resolve the actual stable feeds in an isolated APK database. No target code
-# or install scripts run. Only the kernel dependencies are unpacked.
+# or install scripts run. Simulate each add-on with the kmod feed disabled.
 set -Eeuo pipefail
 source .work/resolved.env
 work=$(mktemp -d)
@@ -19,12 +19,12 @@ grep -v '/kmods/' "$ib/repositories" > "$work/runtime.list"
 mkdir -p "$work/root" "$work/cache"
 apk=("$ib/staging_dir/host/bin/apk" --root "$work/root" --keys-dir "$ib/keys"
      --arch "$arch" --cache-dir "$work/cache" --no-logfile)
-kmods=(kmod-nft-offload kmod-inet-diag kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-dummy kmod-nft-queue
-       kmod-wireguard kmod-sched-core kmod-sched-bpf kmod-xdp-sockets-diag kmod-veth)
-"${apk[@]}" --repositories-file "$ib/repositories" add --usermode --initdb --no-scripts "${kmods[@]}"
-for file in "$work/root"/etc/modules.d/*; do
-    printf '%s: %s\n' "${file##*/}" "$(xargs < "$file")"
-done
+mapfile -t kmods < <(awk '$1 ~ /^kmod-/ { print $1 }' config/common.packages config/immortalwrt/packages.txt)
+"${apk[@]}" --repositories-file "$ib/repositories" add --usermode --initdb --no-scripts ip-full ca-bundle "${kmods[@]}"
+"$ib/staging_dir/host/bin/apk" --root "$work/root" --no-network query --installed --from installed \
+    --fields name --format json '*' | jq -r '.[].name' > "$work/manifest"
+python3 scripts/network_deps.py "$work/root" "$work/manifest"
+echo 'Optional kmods present, no optional applications or new boot entries'
 # The device cannot fetch generic kernel modules. Verify add-on installation
 # plans with that repository disabled, without installing any of the apps.
 status=0

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Build and verify factory archives using ordinary temporary files."""
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -34,6 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
         'CONFIG_TUN=y\nCONFIG_DUMMY=m\n')
     modules = root/'lib/modules/test/kernel'
     for module in ('drivers/net/dummy', 'net/netfilter/nft_socket',
+                   'drivers/net/wireguard/wireguard', 'net/sched/cls_bpf',
                    'net/ipv4/netfilter/nf_socket_ipv4', 'net/ipv6/netfilter/nf_socket_ipv6'):
         path = modules/(module + '.ko')
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,10 +72,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert {'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
             'www/luci-static/resources/n1/upgrade.js'} <= system_paths
     verify = (project/'scripts/verify-image.sh').read_text().split("<<'PYFACTORY'\n", 1)[1].split('\nPYFACTORY', 1)[0]
-    command = [sys.executable, '-c', verify, factory/'rootfs.tar.gz', factory/'boot.tar.gz', boot, root, 'test']
+    audit = Path(tmp) / 'kernel-audit.json'
+    digest = hashlib.sha256(b'vermagic=test SMP').hexdigest()
+    audit.write_text(json.dumps({'kernel': 'test', 'network': {
+        'wireguard': {'issues': [], 'module_sha256': {'wireguard.ko': digest}},
+        'dae': {'issues': [], 'module_sha256': {'cls_bpf.ko': digest}},
+    }}))
+    command = [sys.executable, '-c', verify, factory/'rootfs.tar.gz', factory/'boot.tar.gz', boot, root, 'test', audit]
     subprocess.run(command, check=True)
     for path, invalid in [(modules/'drivers/net/dummy.ko', b'vermagic=wrong SMP'),
                           (modules/'net/netfilter/nft_socket.ko', b'vermagic=test SMP changed'),
+                          (modules/'drivers/net/wireguard/wireguard.ko', b'vermagic=test SMP bad'),
+                          (modules/'net/sched/cls_bpf.ko', b'vermagic=test SMP bad'),
                           (load/'34-dummy', b'dummy\n')]:
         original = path.read_bytes()
         path.write_bytes(invalid)

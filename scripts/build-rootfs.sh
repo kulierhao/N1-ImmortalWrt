@@ -127,6 +127,10 @@ tree="$work/rootfs-audit"
 mkdir -p "$tree"
 tar -xzf "${roots[0]}" -C "$tree"
 
+# Keep optional VPN and traffic-control drivers available for kernel requests
+# without adding them to the default boot workload.
+python3 "$project/scripts/network_deps.py" "$tree" "$manifest"
+
 # Register the dummy driver without creating an unused dummy0 on every boot.
 # Nikki creates its own named device on demand.
 dummy="$tree/etc/modules.d/34-dummy"

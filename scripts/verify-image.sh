@@ -33,8 +33,8 @@ root="$temp/root"
 (cd "$temp/boot"; sha256sum -c "$root/.factory/boot-files.sha256")
 tar -tzf "$root/.factory/rootfs.tar.gz" >/dev/null
 tar -tzf "$root/.factory/boot.tar.gz" >/dev/null
-python3 - "$root/.factory/rootfs.tar.gz" "$root/.factory/boot.tar.gz" "$temp/boot" "$root" "$KERNEL_RELEASE" <<'PYFACTORY'
-import sys,tarfile
+python3 - "$root/.factory/rootfs.tar.gz" "$root/.factory/boot.tar.gz" "$temp/boot" "$root" "$KERNEL_RELEASE" "$project/dist/kernel-audit.json" <<'PYFACTORY'
+import hashlib,json,sys,tarfile
 from pathlib import Path
 with tarfile.open(sys.argv[1]) as archive:
     names=set(archive.getnames())
@@ -68,6 +68,22 @@ with tarfile.open(sys.argv[1]) as archive:
         path = f'lib/modules/{release}/kernel/{module}.ko'
         assert f'vermagic={release} '.encode() in (root / path).read_bytes(), path
         files += (path,)
+    # Verify every enabled module and its dependencies against Flippy's
+    # original bytes. Also compare the factory / upgrade copy below.
+    audit = json.loads(Path(sys.argv[6]).read_text())
+    assert audit['kernel'] == release
+    expected = {}
+    for group in ('wireguard', 'dae'):
+        feature = audit['network'][group]
+        assert not feature['issues'], feature['issues']
+        expected.update(feature['module_sha256'])
+    folder = root / 'lib/modules' / release / 'kernel'
+    for module in folder.rglob('*.ko'):
+        if module.name in expected:
+            assert not module.is_symlink(), module
+            assert hashlib.sha256(module.read_bytes()).hexdigest() == expected.pop(module.name), module
+            files += (str(module.relative_to(root)),)
+    assert not expected, f'Missing Flippy network modules: {list(expected)}'
     autoload = {
         'nfnetlink-queue': {'nfnetlink_queue'},
         'nft-queue': {'nft_queue'},
