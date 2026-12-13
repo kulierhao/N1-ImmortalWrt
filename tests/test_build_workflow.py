@@ -16,7 +16,22 @@ project = Path(__file__).resolve().parents[1]
 workflow = yaml.load((project / '.github/workflows/build.yml').read_text(), Loader=yaml.BaseLoader)
 release_script = next(step['run'] for step in workflow['jobs']['release']['steps']
                       if step['name'] == '发布正式固件')
-tag = 'immortalwrt-25.12.2-20261117'
+build_steps = workflow['jobs']['build']['steps']
+upstream = next(step for step in build_steps if step.get('id') == 'upstream')
+preflight = next(step for step in build_steps if step.get('name') == '校验发布标签')
+numbering = next(step for step in build_steps if step.get('id') == 'series_number')
+rootfs = next(step for step in build_steps if step.get('run') == 'bash scripts/build-rootfs.sh')
+publish = next(step for step in workflow['jobs']['release']['steps'] if step['name'] == '发布正式固件')
+assert numbering in workflow['jobs']['release']['steps']
+assert workflow['concurrency']['group'] == 'n1-firmware-${{ inputs.kernel_series }}'
+for step in (upstream, rootfs):
+    assert step['env']['N1_BUILD_NUMBER'] == '${{ steps.series_number.outputs.number }}'
+assert publish['env']['NEXT_NUMBER'] == '${{ steps.series_number.outputs.number }}'
+for stage in (upstream, preflight, numbering, workflow['jobs']['release']):
+    assert stage['env']['KERNEL_SERIES'] == '${{ inputs.kernel_series }}'
+kernels = {'6.18': '6.18.67-flippy-95+', '6.12': '6.12.121-flippy-95+o'}
+tag = 'immortalwrt-25.12.2-6.18-20261117-r24'
+tag_612 = 'immortalwrt-25.12.2-6.12-20261117-r24'
 commit = 'a' * 40
 artifact = 'n1-firmware-123-1'
 marker = '<!-- n1-build: ' + artifact + ' -->'
@@ -34,11 +49,17 @@ if args[0] == 'api':
         print('HTTP ' + str(config['api_error']), file=sys.stderr)
         sys.exit(1)
     path = args[1]
-    if '/releases/tags/' in path:
-        value = config.get('releases', {}).get(path.split('/releases/tags/')[1])
-        if value is not None:
-            print(json.dumps(value))
-            sys.exit(0)
+    if path.endswith('/tags?per_page=100'):
+        assert '--paginate' in args and args[args.index('--jq') + 1] == '.[].name'
+        for name in config.get('tags', []):
+            print(name)
+        sys.exit(0)
+    if path.endswith('/releases?per_page=100'):
+        assert '--paginate' in args
+        print(json.dumps([{'tag_name': 'unrelated'}]))
+        rows = [dict(value, tag_name=key) for key, value in config.get('releases', {}).items()]
+        print(json.dumps(rows * (2 if config.get('duplicate') else 1)))
+        sys.exit(0)
     elif '/git/ref/tags/' in path and path.split('/git/ref/tags/')[1] in config.get('tags', []):
         print('{}')
         sys.exit(0)
@@ -60,36 +81,91 @@ def release(draft, body=marker, source=commit):
     return {'draft': draft, 'body': body, 'target_commitish': source}
 
 
-def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
+def fixture_env(base, config, series):
+    (base / 'scenario.json').write_text(json.dumps(config))
+    tools = base / 'bin'
+    tools.mkdir()
+    gh = tools / 'gh'
+    gh.write_text(mock_gh)
+    gh.chmod(0o755)
+    return {**os.environ, 'PATH': str(tools) + ':' + os.environ['PATH'],
+            'RELEASE_FIXTURE': str(base), 'GH_REPO': 'spadesv/N1-ImmortalWrt',
+            'GITHUB_OUTPUT': str(base / 'output'), 'KERNEL_SERIES': series,
+            'GITHUB_RUN_NUMBER': '83'}
+
+
+def next_number(series, tags, api_error=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        env = fixture_env(base, {'tags': tags, 'api_error': api_error}, series)
+        result = subprocess.run(['bash', '-euc', numbering['run']], cwd=base,
+                                env=env, capture_output=True, text=True)
+        if api_error:
+            assert result.returncode != 0 and not (base / 'output').exists()
+            return
+        assert result.returncode == 0, result.stderr
+        field, number = (base / 'output').read_text().strip().split('=')
+        assert field == 'number'
+        return number
+
+
+def check_tag(series, expected, tags=()):
+    # Run the actual output and validation steps against an offline upstream lock.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        resolved = base / '.work/resolved.env'
+        resolved.parent.mkdir()
+        resolved.write_text(f'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE={kernels[series]}\n'
+                            f'PACKIT_COMMIT={commit}\nCARBON_PACKAGE_VERSION=1.1.6-r1\n')
+        output = base / 'output'
+        env = {**os.environ, 'KERNEL_SERIES': series, 'BUILD_DATE': '20261117',
+               'GITHUB_OUTPUT': str(output), 'GITHUB_REF': 'refs/heads/main',
+               'N1_RESOLVED_ENV': str(resolved), 'N1_BUILD_NUMBER': next_number(series, tags)}
+        script = upstream['run']
+        subprocess.run(['bash', '-euc', script[script.index('source .work/resolved.env'):]],
+                       cwd=base, env=env, check=True, capture_output=True)
+        generated = dict(line.split('=', 1) for line in output.read_text().splitlines())['release_tag']
+        assert generated == expected, generated
+        for candidate in (generated, generated.replace(series, '6.1'),
+                          generated.replace('20261117', '20260230'), generated.replace(series + '-', '')):
+            result = subprocess.run(['bash', '-euc', preflight['run']], cwd=project,
+                                    env={**env, 'RELEASE_TAG': candidate}, capture_output=True)
+            assert (result.returncode == 0) == (candidate == expected), (candidate, result.stderr)
+
+
+def run_case(config, selected, state='create', build_attempt=1, run_attempt=1,
+             series='6.18', release_tag=tag):
+    kernel = config.get('kernel', kernels[series])
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         files = base / 'firmware/release'
         files.mkdir(parents=True)
-        revision = 'R11' if build_attempt == 1 else f'R11.{build_attempt}'
-        image = files / f'immortalwrt-25.12.2-n1-6.18.66-flippy-95+-{revision}.img.gz'
+        number = release_tag.rsplit('-r', 1)[1]
+        revision = f'R{number}' if build_attempt == 1 else f'R{number}.{build_attempt}'
+        audited_kernel = config.get('audit_kernel', kernel)
+        (base / 'firmware/image-audit.txt').write_text(f'Kernel: {audited_kernel}\n')
+        identity = config.get('identity', revision)
+        (base / 'firmware/build-revision.txt').write_text(f'{identity} · {commit[:7]}\n')
+        image = files / f'immortalwrt-25.12.2-n1-{kernel}-{revision}.img.gz'
         if config.get('wrong_revision'):
-            image = files / image.name.replace('R11', 'R10')
+            image = files / image.name.replace(revision, 'R10')
         image.write_bytes(b'checked firmware fixture')
         digest = hashlib.sha256(image.read_bytes()).hexdigest()
         (files / 'SHA256SUMS').write_text(f'{digest}  {image.name}\n')
         (base / 'firmware/build.env').write_text(
-            'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE=6.18.66-flippy-95+\n'
+            f'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE={kernel}\n'
             'CARBON_PACKAGE_VERSION=1.1.6-r1\nN1_DEFAULT_LAN_IP=192.168.5.253\n')
         (base / 'firmware/resolved-package-versions.txt').write_text(
             'luci-app-homeproxy=1.0\nsing-box=1.0\n')
-        (base / 'scenario.json').write_text(json.dumps(config))
-        tools = base / 'bin'
-        tools.mkdir()
-        gh = tools / 'gh'
-        gh.write_text(mock_gh)
-        gh.chmod(0o755)
-        env = {**os.environ, 'PATH': str(tools) + ':' + os.environ['PATH'],
-               'RELEASE_FIXTURE': str(base), 'GH_REPO': 'spadesv/N1-ImmortalWrt',
-               'GITHUB_SHA': commit, 'GITHUB_RUN_ID': '123', 'GITHUB_RUN_NUMBER': '11',
-               'GITHUB_RUN_ATTEMPT': str(run_attempt),
-               'FIRMWARE_ARTIFACT': f'n1-firmware-123-{build_attempt}', 'RELEASE_TAG': tag}
+        env = {**fixture_env(base, config, series),
+               'GITHUB_SHA': commit, 'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': str(run_attempt),
+               'FIRMWARE_ARTIFACT': f'n1-firmware-123-{build_attempt}',
+               'NEXT_NUMBER': config.get('next_number', number), 'RELEASE_TAG': release_tag}
         result = subprocess.run(['bash', '-euo', 'pipefail', '-c', release_script],
                                 cwd=base, env=env, capture_output=True, text=True)
+        if config.get('reject_before_api'):
+            assert result.returncode != 0 and not (base / 'calls.jsonl').exists(), result.stderr
+            return
         if config.get('wrong_revision'):
             assert result.returncode != 0 and '固件文件名与构建编号不匹配' in result.stderr
             assert not (base / 'calls.jsonl').exists()
@@ -99,6 +175,8 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
         if selected is None:
             assert result.returncode != 0, config
             assert not any('--draft=false' in call for call in mutations), calls
+            if not (config.get('fail_operation') or config.get('corrupt_download')):
+                assert not mutations, calls
             return
         assert result.returncode == 0, result.stderr
         assert all(call[2] == selected for call in calls if call[0] == 'release'), calls
@@ -109,34 +187,60 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1):
             assert ('create' in operations) == (state == 'create'), calls
             assert operations[-2:] == ['upload', 'edit'], calls
             titles = [call[call.index('--title') + 1] for call in mutations if '--title' in call]
-            assert titles == [f'N1 · ImmortalWrt 25.12.2 · {revision}'], calls
+            assert titles == [f'N1 · ImmortalWrt 25.12.2 · Flippy {series} · {revision}'], calls
+            latest = '--latest=true' if series == '6.18' else '--latest=false'
+            assert latest in mutations[-1], calls
             assert str(image.relative_to(base)) in mutations[-2], calls
         assert any(call[:2] == ['release', 'download'] for call in calls)
         notes = (base / 'release-notes.md').read_text()
-        assert '6.18.66-flippy-95+' in notes
+        assert kernel in notes
         assert f'<!-- n1-build: n1-firmware-123-{build_attempt} -->' in notes
         for package in ('kmod-nft-queue', 'kmod-nft-socket', 'kmod-dummy'):
             assert f'`{package}`' not in notes, package
         assert '默认地址：`192.168.5.253`' in notes
 
 
-run_case({}, tag)
+# Published tags are independent of Actions run numbers and of the other kernel.
+legacy = ['immortalwrt-25.12.2-20261213', 'immortalwrt-25.12.2-20261212']
+check_tag('6.18', tag, legacy)
+check_tag('6.12', tag_612, legacy)
+check_tag('6.18', tag, [tag_612])
+check_tag('6.12', tag_612, [tag])
+tag_25 = tag.replace('-r24', '-r25')
+check_tag('6.18', tag_25, [tag, tag_612])
+check_tag('6.12', tag_612.replace('-r24', '-r25'), [tag_25, tag_612])
+history = [tag_25.replace('25.12.2', '25.12.1') + '.2', tag, tag_612, 'unrelated-r99']
+assert next_number('6.18', history) == '26'
+assert next_number('6.12', history) == '25'
+next_number('6.18', [], api_error=503)
+
 other = release(False, body='previous firmware', source='b' * 40)
-run_case({'releases': {tag: other}}, tag + '-r11')
-run_case({'releases': {tag: release(True, body='unrelated draft')}}, tag + '-r11')
-run_case({'tags': [tag]}, tag + '-r11')
+run_case({}, tag)
+run_case({'releases': {tag_612: other}}, tag)
+run_case({'releases': {tag: other}}, tag_612, series='6.12', release_tag=tag_612)
+run_case({'releases': {tag: other, tag_612: other}}, tag_25, release_tag=tag_25)
+run_case({'reject_before_api': True}, None, release_tag=tag_612)
+run_case({'reject_before_api': True, 'kernel': kernels['6.12']}, None)
+run_case({'reject_before_api': True, 'audit_kernel': kernels['6.12']}, None)
+run_case({'reject_before_api': True, 'identity': 'R83'}, None)
+run_case({'reject_before_api': True, 'kernel': '6.120.1-flippy-95+'}, None,
+         series='6.12', release_tag=tag_612)
+run_case({'releases': {tag: other}}, None)
+run_case({'releases': {tag: release(True, body='unrelated draft')}}, None)
+run_case({'tags': [tag]}, None)
+run_case({'releases': {tag: release(True)}, 'duplicate': True}, None)
+run_case({'releases': {tag: release(True, source='b' * 40)}}, None)
 run_case({'releases': {tag: release(True)}}, tag, state='resume')
-run_case({'releases': {tag: release(False)}}, tag, state='published')
-run_case({'releases': {tag: other, tag + '-r11': release(True)}}, tag + '-r11', state='resume')
-run_case({'releases': {tag: other}}, tag + '-r11', run_attempt=2)
-run_case({'releases': {tag: other}}, tag + '-r11.2', build_attempt=2, run_attempt=2)
-run_case({'releases': {tag: other, tag + '-r11': other}}, None)
+run_case({'releases': {tag: release(False)}, 'next_number': '25'}, tag, state='published')
+run_case({'next_number': '25'}, None, run_attempt=2)
+run_case({'next_number': '25', 'releases': {tag: release(True)}}, None)
+run_case({}, tag, run_attempt=2)
+run_case({}, tag + '.2', build_attempt=2, run_attempt=3)
 run_case({'api_error': 403}, None)
 run_case({'api_error': 503}, None)
 run_case({'fail_operation': 'upload'}, None)
 run_case({'corrupt_download': True}, None)
 run_case({'wrong_revision': True}, None)
-run_case({}, tag, build_attempt=2, run_attempt=3)
 
 # sudo normally drops caller environment variables. Exercise the exact final
 # verification command with a clean environment and a newer resolved lock.

@@ -81,7 +81,7 @@ def version_luci_header(source, revision):
 def customize(root):
     metadata = root / 'etc/n1-build'
     revision = build_revision((metadata / 'source-commit').read_text().strip(),
-                              os.environ.get('GITHUB_RUN_NUMBER', ''),
+                              os.environ.get('N1_BUILD_NUMBER', ''),
                               os.environ.get('GITHUB_RUN_ATTEMPT', ''))
     path = root / 'www/luci-static/resources/view/status/include/10_system.js'
     original = path.read_bytes()

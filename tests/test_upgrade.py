@@ -77,7 +77,8 @@ with tempfile.TemporaryDirectory() as temporary:
         write(factory / 'boot-mode', '0\n')
         write(factory / 'system-files.sha256',
               hashlib.sha256((COMMIT + '\n').encode()).hexdigest() + '  etc/n1-build/source-commit\n')
-        write(factory / 'boot-files.sha256', hashlib.sha256(b'fixture').hexdigest() + '  zImage\n')
+        write(factory / 'boot-files.sha256',
+              hashlib.sha256(bootfiles['./zImage'].encode()).hexdigest() + '  zImage\n')
         update_sums()
         # The mock loop device supplies the filesystem above. Only the image
         # size thresholds are scaled down for exercising real gzip I/O here.
@@ -265,6 +266,9 @@ unmount_loop_auto
     selection = re.sub(r'(?<![\w$])/\$(path|file)', r'$oldroot/$\1', runtime_source[start:end])
     selection = selection.replace('file=${file#/}', 'file=${file#"$oldroot/"}')
     selection = selection.replace('/lib/apk/packages/', '"$oldroot"/lib/apk/packages/')
+    selection = selection.replace('/etc/sysupgrade.conf /lib/upgrade/keep.d/*',
+                                  '"$oldroot"/etc/sysupgrade.conf "$oldroot"/lib/upgrade/keep.d/*')
+    selection = selection.replace('paths+=("${path#/}")', 'paths+=("${path#"$oldroot/"}")')
     selection = selection.replace('n1_save_services / ', 'n1_save_services "$oldroot" ')
     selection = selection.replace('n1_is_base_key / ', 'n1_is_base_key "$oldroot" ')
     selection = selection.replace('/etc/shadow', '"$oldroot"/etc/shadow').replace('-C / --', '-C "$oldroot" --')
@@ -273,6 +277,10 @@ unmount_loop_auto
     for name, content in {
         'etc/config/network': 'custom network\n',
         'etc/config/homeproxy': 'custom DNS\n',
+        'etc/config/fstab': 'stale boot and root mounts\n',
+        'etc/modules.d/old-module': 'old-module\n',
+        'etc/sysupgrade.conf': '/etc/modules.d/old-module\n/etc/n1-build/build.env\n',
+        'etc/n1-build/build.env': 'KERNEL_RELEASE=6.18.67-flippy-95+\n',
         'etc/config/extra-app': 'extra settings\n',
         'etc/extra-app.conf': 'registered settings\n',
         'lib/apk/packages/extra.conffiles_static': (
@@ -299,7 +307,9 @@ unmount_loop_auto
     (oldroot / 'etc/init.d/cron').chmod(0o755)
     (oldroot / 'etc/rc.d').mkdir()
     (oldroot / 'etc/rc.d/S50cron').symlink_to('../init.d/cron')
-    for mode in ['clean', 'keep', 'keep-package', 'keep-feed-conflict', 'package-failure', 'owner-failure',
+    base_env = rootfiles[build_env_path]
+    for mode in ['clean', 'keep', 'keep-612', 'keep-package', 'keep-feed-conflict',
+                 'package-failure', 'owner-failure', 'backup-failure',
                  'root-failure', 'fs-failure', 'boot-failure', 'boot-verify-failure', 'delete-failure',
                  'restore-failure', 'pending-restore', 'pending-reboot', 'reboot-failure']:
         shutil.rmtree(live_boot, ignore_errors=True)
@@ -314,6 +324,11 @@ unmount_loop_auto
         if mode == 'pending-restore':
             write(stage / 'boot-backup/pending', '')
             write(stage / 'boot-backup/boot.tar', 'existing recovery archive')
+        # Model a same-line rebuild and a 6.18 -> 6.12 switch with distinct payloads.
+        kernel = '6.12.121-flippy-95+o' if mode == 'keep-612' else '6.18.68-flippy-95+'
+        bootfiles['./zImage'] = kernel
+        rootfiles[build_env_path] = base_env + f'\nKERNEL_RELEASE={kernel}\n'
+        write(image_root / build_env_path, rootfiles[build_env_path])
         reset()
         target_feed = image_root / 'etc/apk/repositories.d/customfeeds.list'
         if mode == 'keep-feed-conflict':
@@ -350,6 +365,7 @@ chroot() {
     echo 'cron enable' >>"$stage/calls"
 }
 tar() {
+    if [[ "$mode" == backup-failure && "$1" == -cpf && "$2" == */boot-backup/boot.tar ]]; then return 16; fi
     if [[ "$mode" == root-failure && "$1" == -xzpf && "$2" == "$payload/rootfs.tar.gz" ]]; then return 17; fi
     if [[ "$mode" == restore-failure && "$1" == -xpf && "$2" == */boot-backup/boot.tar ]]; then
         echo 'tar: input/output error' >&2
@@ -400,7 +416,8 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         result = subprocess.run(['bash', '-c', script, 'test', str(helper), str(stage),
                                  checksum(upload), str(image_root), str(runtime), str(oldroot), mode],
                                 capture_output=True, text=True, env=env)
-        if mode in ['package-failure', 'owner-failure', 'keep-feed-conflict', 'pending-restore', 'pending-reboot']:
+        if mode in ['package-failure', 'owner-failure', 'keep-feed-conflict', 'backup-failure',
+                    'pending-restore', 'pending-reboot']:
             assert result.returncode != 0
             assert not (stage / 'calls').exists(), 'Preflight failure must precede formatting'
             assert (live_boot / 'old-boot').read_text() == 'original'
@@ -414,7 +431,7 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         assert (stage / 'calls').exists(), result.stderr
         calls = (stage / 'calls').read_text()
         installed = stage / 'new-root'
-        if mode in ['clean', 'keep', 'keep-package']:
+        if mode in ['clean', 'keep', 'keep-612', 'keep-package']:
             assert result.returncode == 0, result.stderr
             assert (installed / 'etc/n1-build/source-commit').read_text() == COMMIT + '\n'
             assert (installed / 'etc/n1-build/build-revision').read_text() == 'r11 · aaaaaaa\n'
@@ -423,11 +440,19 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             assert tuple(line.split('] ', 1)[1] for line in result.stderr.splitlines()
                          if re.match(r'^\[\d{4}-', line))[-7:] == phases
             assert (live_boot / 'boot.ini').read_text() == 'fixture'
+            assert (live_boot / 'zImage').read_text() == kernel
+            assert (installed / build_env_path).read_text() == rootfiles[build_env_path]
+            assert 'new-root-uuid' in (installed / 'etc/config/fstab').read_text()
+            assert not (installed / 'etc/modules.d/old-module').exists()
+            assert not (stage / 'boot-backup/pending').exists()
+            with tarfile.open(stage / 'boot-backup/boot.tar') as boot_archive:
+                assert boot_archive.extractfile('./zImage').read() == b'running kernel'
             assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
             if mode.startswith('keep'):
                 assert 'cron enable' in calls
                 assert (installed / 'tmp/lock/procd_cron.lock').is_file()
                 assert (installed / 'etc/config/network').read_text() == 'custom network\n'
+                assert (installed / 'etc/config/homeproxy').read_text() == 'custom DNS\n'
                 assert not (installed / preset_path).exists(), 'Preserved LAN settings must not be reset at first boot'
                 assert (installed / 'etc/config/extra-app').read_text() == 'extra settings\n'
                 assert (installed / 'etc/extra-app.conf').read_text() == 'registered settings\n'
@@ -548,10 +573,13 @@ lsblk() {
     esac
 }
 layout "$2"
+echo "$target"
 ''', 'test', str(layout_helper), action, fstype], capture_output=True, text=True)
 
-    result = layout()
-    assert result.returncode == 0, result.stderr
+    for active, inactive in [(2, 3), (3, 2)]:
+        result = layout(f'/dev/mmcblk2p{active}')
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == f'/dev/mmcblk2p{inactive}'
     assert layout(action='status', fstype='').returncode == 0
     assert layout(fstype='').returncode != 0
     assert layout('/dev/sda2').returncode != 0

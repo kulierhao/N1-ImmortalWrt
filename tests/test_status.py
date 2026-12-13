@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
     original="var fields = [\n    _('Firmware Version'), boardinfo.release,\n    _('Kernel Version'), boardinfo.kernel,\n    _('Local Time'), systeminfo.localtime,\n    _('CPU usage (%)'), cpuusage.cpuusage\n];\n"
     (root/'etc/n1-build/source-commit').write_text(source + '\n')
     path.write_text(original)
-    with patch.dict('os.environ', {'GITHUB_RUN_NUMBER': '10', 'GITHUB_RUN_ATTEMPT': '2'}):
+    with patch.dict('os.environ', {'N1_BUILD_NUMBER': '10', 'GITHUB_RUN_NUMBER': '38', 'GITHUB_RUN_ATTEMPT': '2'}):
         m.customize(root)
     result=path.read_text()
     assert result.index("_('Kernel Version')") < result.index("_('Firmware Maintainer')") < result.index("_('Local Time')")

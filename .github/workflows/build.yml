@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: n1-firmware
+  group: n1-firmware-${{ inputs.kernel_series }}
   cancel-in-progress: false
 
 jobs:
@@ -64,30 +64,55 @@ jobs:
             openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
             xsltproc bzip2 xz-utils p7zip-full u-boot-tools
 
+      # R23 was the last shared release. Only tagged builds advance each series.
+      - &series_number
+        name: 核对内核系列发布编号
+        id: series_number
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KERNEL_SERIES: ${{ inputs.kernel_series }}
+        run: |
+          set -euo pipefail
+          [[ "$KERNEL_SERIES" == 6.18 || "$KERNEL_SERIES" == 6.12 ]]
+          tags=$(gh api "repos/${GH_REPO}/tags?per_page=100" --paginate --jq '.[].name')
+          last=23
+          pattern='^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-(6\.18|6\.12)-[0-9]{8}-r([1-9][0-9]*)(\.[1-9][0-9]*)?$'
+          while IFS= read -r tag; do
+            [[ "$tag" =~ $pattern ]] || continue
+            [[ "${BASH_REMATCH[1]}" == "$KERNEL_SERIES" ]] || continue
+            number=${BASH_REMATCH[2]}
+            (( number <= last )) || last=$number
+          done <<< "$tags"
+          echo "number=$((last + 1))" >> "$GITHUB_OUTPUT"
+
       - name: 解析最新稳定版本并固定本次构建输入
         id: upstream
         env:
           GITHUB_TOKEN: ${{ github.token }}
           KERNEL_SERIES: ${{ inputs.kernel_series }}
           BUILD_DATE: ${{ steps.build_date.outputs.date }}
+          N1_BUILD_NUMBER: ${{ steps.series_number.outputs.number }}
         run: |
           python3 scripts/resolve-upstreams.py --kernel-series "$KERNEL_SERIES"
           echo "N1_RESOLVED_ENV=$GITHUB_WORKSPACE/.work/resolved.env" >> "$GITHUB_ENV"
           source .work/resolved.env
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
-          echo "release_tag=immortalwrt-${FIRMWARE_VERSION}-${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=immortalwrt-${FIRMWARE_VERSION}-${KERNEL_SERIES}-${BUILD_DATE}-r${N1_BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "ImmortalWrt $FIRMWARE_VERSION · Flippy $KERNEL_RELEASE · Carbon $CARBON_PACKAGE_VERSION"
 
       - name: 校验发布标签
         if: inputs.publish
         env:
+          KERNEL_SERIES: ${{ inputs.kernel_series }}
           RELEASE_TAG: ${{ steps.upstream.outputs.release_tag }}
         run: |
           source scripts/lib.sh
           [[ "$GITHUB_REF" == refs/heads/main ]]
-          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
-          [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
-          stamp="${RELEASE_TAG##*-}"
+          [[ "$KERNEL_RELEASE" == "$KERNEL_SERIES".* ]]
+          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-${KERNEL_SERIES}-"* ]]
+          [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-6\.(18|12)-([0-9]{8})-r([1-9][0-9]*)$ ]]
+          stamp="${BASH_REMATCH[2]}"
           [[ $(date -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2}" +%Y%m%d) == "$stamp" ]]
 
       - name: 检出最新已解析提交的 Flippy 打包工具
@@ -116,6 +141,8 @@ jobs:
           node tests/test_upgrade_view.js
 
       - name: 构建 ImmortalWrt 根文件系统
+        env:
+          N1_BUILD_NUMBER: ${{ steps.series_number.outputs.number }}
         run: bash scripts/build-rootfs.sh
 
       - name: 打包并校验 N1 固件镜像
@@ -149,6 +176,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      KERNEL_SERIES: ${{ inputs.kernel_series }}
       RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
     steps:
       - name: 下载构建产物
@@ -172,44 +200,51 @@ jobs:
           [[ ${#images[@]} -eq 1 ]]
           test -s "${images[0]}"
 
+      # A release-only retry can happen after another build has published.
+      - *series_number
+
       - name: 发布正式固件
+        env:
+          NEXT_NUMBER: ${{ steps.series_number.outputs.number }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}$ ]]
-          [[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$RELEASE_TAG" =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-6\.(18|12)-([0-9]{8})-r([1-9][0-9]*)$ ]]
+          number=${BASH_REMATCH[3]}
+          [[ "$NEXT_NUMBER" =~ ^[1-9][0-9]*$ ]]
           [[ "$FIRMWARE_ARTIFACT" =~ ^n1-firmware-${GITHUB_RUN_ID}-([1-9][0-9]*)$ ]]
           build_attempt=${BASH_REMATCH[1]}
-          revision="R${GITHUB_RUN_NUMBER}"
-          [[ "$build_attempt" == 1 ]] || revision+=".${build_attempt}"
-          # Preserve the historical lowercase suffix on same-day tags.
-          suffix="${revision,}"
+          revision="R${number}"
+          if [[ "$build_attempt" != 1 ]]; then
+            revision+=".${build_attempt}"
+            RELEASE_TAG+=".${build_attempt}"
+          fi
           source firmware/build.env
-          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-"* ]]
-          title="N1 · ImmortalWrt ${FIRMWARE_VERSION} · ${revision}"
+          [[ "$KERNEL_RELEASE" == "$KERNEL_SERIES".* ]]
+          [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-${KERNEL_SERIES}-"* ]]
+          grep -Fx "Kernel: ${KERNEL_RELEASE}" firmware/image-audit.txt
+          [[ $(cat firmware/build-revision.txt) == "$revision · ${GITHUB_SHA:0:7}" ]]
+          title="N1 · ImmortalWrt ${FIRMWARE_VERSION} · Flippy ${KERNEL_SERIES} · ${revision}"
           image="firmware/release/immortalwrt-${FIRMWARE_VERSION}-n1-${KERNEL_RELEASE}-${revision}.img.gz"
           [[ -s "$image" ]] || { echo '固件文件名与构建编号不匹配，已停止发布。' >&2; exit 1; }
           marker="<!-- n1-build: ${FIRMWARE_ARTIFACT} -->"
-          selected=''
-          for candidate in "$RELEASE_TAG" "${RELEASE_TAG}-${suffix}"; do
-            if gh api "repos/${GH_REPO}/releases/tags/${candidate}" > release.json 2> release-error.txt; then
-              # Only resume a release belonging to this exact build artifact.
-              if jq -e --arg sha "$GITHUB_SHA" --arg marker "$marker" \
-                '.target_commitish == $sha and ((.body // "") | contains($marker))' release.json >/dev/null; then
-                state=$(jq -r 'if .draft then "resume" else "published" end' release.json)
-                selected=$candidate
-                break
-              fi
-              continue
-            fi
-            grep -q 'HTTP 404' release-error.txt
-            if gh api "repos/${GH_REPO}/git/ref/tags/${candidate}" > tag.json 2> tag-error.txt; then continue; fi
-            grep -q 'HTTP 404' tag-error.txt
-            selected=$candidate
-            state=create
-            break
-          done
-          [[ -n "$selected" ]] || { echo '本轮发布标签已被其他构建占用。' >&2; exit 1; }
-          RELEASE_TAG=$selected
+          occupied() { echo '本轮发布标签已被其他构建占用。' >&2; exit 1; }
+          # The tag endpoint only promises published releases. List drafts as well.
+          gh api "repos/${GH_REPO}/releases?per_page=100" --paginate |
+            jq -s --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)]' > matches.json
+          case "$(jq 'length' matches.json)" in
+            0)
+              if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" > tag.json 2> tag-error.txt; then occupied; fi
+              grep -q 'HTTP 404' tag-error.txt
+              state=create
+              ;;
+            1)
+              jq -e --arg sha "$GITHUB_SHA" --arg marker "$marker" \
+                '.[0] | .target_commitish == $sha and ((.body // "") | contains($marker))' matches.json >/dev/null || occupied
+              state=$(jq -r 'if .[0].draft then "resume" else "published" end' matches.json)
+              ;;
+            *) occupied ;;
+          esac
+          [[ "$state" == published || "$number" == "$NEXT_NUMBER" ]] || occupied
           {
             printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
             app_version=$(awk -F= '$1=="luci-app-homeproxy" { print $2 }' firmware/resolved-package-versions.txt)
@@ -233,5 +268,7 @@ jobs:
           cmp firmware/release/SHA256SUMS verify/SHA256SUMS
           (cd verify; sha256sum -c SHA256SUMS)
           if [ "$state" != published ]; then
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
+            latest=false
+            [[ "$KERNEL_SERIES" != 6.18 ]] || latest=true
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest="$latest"
           fi
