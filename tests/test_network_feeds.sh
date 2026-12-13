@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 SpadesV
+# Resolve the actual stable feeds in an isolated APK database. No target code
+# or install scripts run. Only the kernel dependencies are unpacked.
+set -Eeuo pipefail
+source .work/resolved.env
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+curl --fail --location --retry 3 --max-time 600 \
+    "$IMAGEBUILDER_BASE/$IMAGEBUILDER_NAME" -o "$work/imagebuilder.tar.zst"
+printf '%s  %s\n' "$IMAGEBUILDER_SHA256" "$work/imagebuilder.tar.zst" | sha256sum -c -
+tar --zstd -xf "$work/imagebuilder.tar.zst" -C "$work"
+ib="$work/${IMAGEBUILDER_NAME%.tar.zst}"
+export OPENSSL_CONF=/dev/null
+arch=$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\([^"]*\)"/\1/p' "$ib/.config")
+[[ -n "$arch" ]]
+grep -v '/kmods/' "$ib/repositories" > "$work/runtime.list"
+mkdir -p "$work/root" "$work/cache"
+apk=(fakeroot "$ib/staging_dir/host/bin/apk" --root "$work/root" --keys-dir "$ib/keys"
+     --arch "$arch" --cache-dir "$work/cache" --no-logfile)
+kmods=(kmod-nft-offload kmod-inet-diag kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-dummy kmod-nft-queue
+       kmod-wireguard kmod-sched-core kmod-sched-bpf kmod-xdp-sockets-diag kmod-veth)
+"${apk[@]}" --repositories-file "$ib/repositories" add --initdb --no-scripts "${kmods[@]}"
+for file in "$work/root"/etc/modules.d/*; do
+    printf '%s: %s\n' "${file##*/}" "$(xargs < "$file")"
+done
+# The device cannot fetch generic kernel modules. Verify add-on installation
+# plans with that repository disabled, without installing any of the apps.
+for app in luci-proto-wireguard luci-app-dae luci-app-daed; do
+    echo "Checking $app without the generic kmods feed"
+    "${apk[@]}" --repositories-file "$work/runtime.list" add --simulate --no-scripts "$app"
+done

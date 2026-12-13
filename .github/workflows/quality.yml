@@ -26,11 +26,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: 准备源码检查环境
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-yaml
+          sudo apt-get install -y python3-yaml fakeroot zstd
 
       - name: 检查源码
         run: bash scripts/check-source.sh
@@ -47,6 +48,14 @@ jobs:
             python3 scripts/check-kernel.py ".work/kernel-$KERNEL_VERSION.tar.gz" "dist/kernel-audit-$series.json"
           done
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
+
+      - name: 校验可选网络组件的 APK 依赖
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] ||
+             ! git diff --quiet HEAD^ HEAD -- config scripts/check-kernel.py scripts/network_deps.py \
+                   scripts/build-rootfs.sh tests/test_network_feeds.sh .github/workflows/quality.yml; then
+            bash tests/test_network_feeds.sh
+          fi
 
       - name: 检出指定版本的 Flippy 工具
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
