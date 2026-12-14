@@ -59,7 +59,7 @@ def build_revision(source, number=''):
     if number:
         if not (short_hash and re.fullmatch(r'[1-9][0-9]*(?:\.[1-9][0-9]*)?', number)):
             raise ValueError('Invalid firmware revision')
-        return f'R{number} · {short_hash}'
+        return f'r{number} · {short_hash}'
     return short_hash or 'local'
 
 

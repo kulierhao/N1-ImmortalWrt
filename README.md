@@ -40,7 +40,7 @@
 
 > 💡 **扩展说明**
 >
-> 从 [R24 · 6.12](https://github.com/spadesv/N1-ImmortalWrt/releases/tag/immortalwrt-25.12.2-6.12-20261214-r24) 和 [R24 · 6.18](https://github.com/spadesv/N1-ImmortalWrt/releases/tag/immortalwrt-25.12.2-6.18-20261214-r24) 起，固件预装 WireGuard、dae 和 daed 所需的内核依赖。需要使用时，可在 LuCI 软件包管理中按需安装 `luci-proto-wireguard`、`luci-app-dae` 或 `luci-app-daed`。
+> 从 [r24 · 6.12](https://github.com/spadesv/N1-ImmortalWrt/releases/tag/immortalwrt-25.12.2-6.12-20261214-r24) 和 [r24 · 6.18](https://github.com/spadesv/N1-ImmortalWrt/releases/tag/immortalwrt-25.12.2-6.18-20261214-r24) 起，固件预装 WireGuard、dae 和 daed 所需的内核依赖。需要使用时，可在 LuCI 软件包管理中按需安装 `luci-proto-wireguard`、`luci-app-dae` 或 `luci-app-daed`。
 >
 > 单独升级 HomeProxy 或 sing-box 前，请先确认两者的版本兼容性。
 

@@ -155,14 +155,14 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1,
         files = base / 'firmware/release'
         files.mkdir(parents=True)
         number = release_tag.rsplit('-r', 1)[1]
-        revision = f'R{number}'
+        revision = f'r{number}'
         audited_kernel = config.get('audit_kernel', kernel)
         (base / 'firmware/image-audit.txt').write_text(f'Kernel: {audited_kernel}\n')
         identity = config.get('identity', revision)
         (base / 'firmware/build-revision.txt').write_text(f'{identity} · {commit[:7]}\n')
         image = files / f'immortalwrt-25.12.2-n1-{kernel}-{revision}.img.gz'
         if config.get('wrong_revision'):
-            image = files / image.name.replace(revision, 'R10')
+            image = files / image.name.replace(revision, 'r10')
         image.write_bytes(b'checked firmware fixture')
         digest = hashlib.sha256(image.read_bytes()).hexdigest()
         (files / 'SHA256SUMS').write_text(f'{digest}  {image.name}\n')
@@ -267,7 +267,8 @@ run_case({'releases': {tag: other, tag_612: other}}, tag_25, release_tag=tag_25)
 run_case({'reject_before_api': True}, None, release_tag=tag_612)
 run_case({'reject_before_api': True, 'kernel': kernels['6.12']}, None)
 run_case({'reject_before_api': True, 'audit_kernel': kernels['6.12']}, None)
-run_case({'reject_before_api': True, 'identity': 'R83'}, None)
+run_case({'reject_before_api': True, 'identity': 'r83'}, None)
+run_case({'reject_before_api': True, 'identity': 'R24'}, None)
 run_case({'reject_before_api': True, 'kernel': '6.120.1-flippy-95+'}, None,
          series='6.12', release_tag=tag_612)
 run_case({'releases': {tag: other}}, None)
@@ -280,7 +281,7 @@ run_case({'releases': {tag: release(False)}}, tag, state='published')
 earlier = tag.replace('20261117', '20261116')
 run_case({'releases': {earlier: other}}, None, run_attempt=2)
 run_case({'releases': {earlier: other, tag: release(True)}}, None)
-# A new fix can invalidate a stale major build even if its proposed R25 did not change.
+# A new fix can invalidate a stale major build even if its proposed r25 did not change.
 run_case({'releases': {tag: other, tag + '.1': other}, 'build_base': '24.0'}, None, release_tag=tag_25)
 run_case({}, tag, run_attempt=2)
 run_case({}, tag, build_attempt=2, run_attempt=3)
@@ -328,7 +329,7 @@ printf '%s %s %s\\n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE" "$PACKIT_COMMIT"
     env = {**os.environ, 'PATH': str(tools) + ':' + os.environ['PATH'],
            'project': str(fixture), 'N1_SYSTEM': 'immortalwrt',
            'N1_RESOLVED_ENV': str(resolved)}
-    for revision, suffix in [('R24', '-R24'), ('R24.1', '-R24.1'), ('R24.10', '-R24.10'), ('local', '')]:
+    for revision, suffix in [('r24', '-r24'), ('r24.1', '-r24.1'), ('r24.10', '-r24.10'), ('local', '')]:
         env['GITHUB_RUN_NUMBER'] = '88' if suffix else ''
         env['N1_BUILD_NUMBER'] = revision[1:] if suffix else ''
         (fixture / 'dist/build-revision.txt').write_text(f'{revision} · 09ffd36\n')
@@ -340,8 +341,9 @@ printf '%s %s %s\\n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE" "$PACKIT_COMMIT"
         assert (release_dir / 'SHA256SUMS').read_text() == f'{digest}  {image.name}\n'
         image.unlink()
     env.update(GITHUB_RUN_NUMBER='88', N1_BUILD_NUMBER='24.1')
-    (fixture / 'dist/build-revision.txt').write_text('R24.2 · 09ffd36\n')
-    result = subprocess.run(['bash', '-euc', handoff], env=env, capture_output=True, text=True)
-    assert result.returncode != 0 and not list(release_dir.glob('*.img.gz'))
+    for invalid in ('r24.2', 'R24.1'):
+        (fixture / 'dist/build-revision.txt').write_text(f'{invalid} · 09ffd36\n')
+        result = subprocess.run(['bash', '-euc', handoff], env=env, capture_output=True, text=True)
+        assert result.returncode != 0 and not list(release_dir.glob('*.img.gz'))
 
 print('Independent releases, revision numbering, titles, image names, checksums and retries passed.')
