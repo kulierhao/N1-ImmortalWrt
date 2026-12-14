@@ -170,15 +170,20 @@ printf '%s\\n' "$package_count" "$prepared_root"
     write(image / 'etc/apk/world', 'base\n')
     rebuild_factory()
 
-    for name in ['enabled', 'disabled']:
+    for name in ['enabled', 'disabled', 'umount', 'dual']:
         file = live / 'etc/init.d' / name
         write(file, '#!/bin/sh\n'); file.chmod(0o755)
         target = prepared / 'etc/init.d' / name
         write(target, '#!/bin/sh\n'); target.chmod(0o755)
     (live / 'etc/rc.d').mkdir()
     (live / 'etc/rc.d/S50enabled').symlink_to('../init.d/enabled')
+    (live / 'etc/rc.d/K90umount').symlink_to('../init.d/umount')
+    for link in ['S20dual', 'K80dual']:
+        (live / 'etc/rc.d' / link).symlink_to('../init.d/dual')
+    (prepared / 'etc/rc.d').mkdir()
+    (prepared / 'etc/rc.d/S30umount').symlink_to('../init.d/umount')
     chroot = binary / 'chroot'
-    write(chroot, '#!/bin/sh\n[ "$IPKG_INSTROOT" = / ] || exit 1\nprintf "%s %s\\n" "$4" "$5" >> "$SERVICE_CALLS"\n')
+    write(chroot, '#!/bin/sh\n[ "$IPKG_INSTROOT" = / ] && [ "$N1_SERVICE_STATE" = 2 ] || exit 1\nprintf "%s %s\\n" "$4" "$5" >> "$SERVICE_CALLS"\n')
     chroot.chmod(0o755)
     service_log = base / 'services'
     result = subprocess.run(['bash', '-c', '''set -Eeuo pipefail
@@ -191,4 +196,8 @@ n1_restore_services "$3" "$4/services.list"
     assert result.returncode == 0, result.stderr
     assert '/etc/init.d/enabled enable' in service_log.read_text()
     assert '/etc/init.d/disabled disable' in service_log.read_text()
+    assert (work / 'services.list').read_text().splitlines().count('umount stop-only') == 1
+    assert '/etc/init.d/umount enable' in service_log.read_text()
+    assert '/etc/init.d/dual enable' in service_log.read_text()
+    assert not (prepared / 'etc/rc.d/S30umount').is_symlink()
 print('Additional package restoration, dependency failure, kernel guards, trust and service state passed.')

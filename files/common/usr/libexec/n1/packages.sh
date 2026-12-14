@@ -21,25 +21,43 @@ n1_is_base_key() {
 }
 
 n1_save_services() {
-    local live=$1 output=$2 script name link state
+    local live=$1 output=$2 script name link state target
+    local -A states=()
+    # Scan once. K-only services (notably umount) have no startup link.
+    for link in "$live"/etc/rc.d/[KS][0-9][0-9]*; do
+        [[ -L "$link" ]] || continue
+        target=$(readlink "$link") || die '无法读取服务链接'
+        name=${target##*/}
+        [[ "$name" =~ ^[a-zA-Z0-9_.+-]+$ ]] || die '无法识别服务链接'
+        case "${link##*/}" in
+            S*) states[$name]=enable ;;
+            K*) [[ ${states[$name]:-} == enable ]] || states[$name]=stop-only ;;
+        esac
+    done
     : >"$output"
     for script in "$live"/etc/init.d/*; do
         [[ -f "$script" && -x "$script" ]] || continue
-        name=${script##*/}; state=disable
+        name=${script##*/}
         [[ "$name" =~ ^[a-zA-Z0-9_.+-]+$ ]] || die "无法识别服务名称：$name"
-        for link in "$live"/etc/rc.d/S*; do
-            [[ -L "$link" ]] || continue
-            [[ $(basename "$(readlink "$link")") != "$name" ]] || state=enable
-        done
+        state=${states[$name]:-disable}
         printf '%s %s\n' "$name" "$state" >>"$output"
     done
 }
 
 n1_restore_services() {
-    local root=$1 input=$2 name state
+    local root=$1 input=$2 name state action
     while read -r name state; do
         [[ -f "$root/etc/init.d/$name" && -x "$root/etc/init.d/$name" ]] || continue
-        IPKG_INSTROOT=/ chroot "$root" /bin/sh /etc/rc.common "/etc/init.d/$name" "$state" || die "服务启动设置恢复失败：$name"
+        case "$state" in
+            enable|disable) action=$state ;;
+            stop-only) action=enable ;;
+            *) die "无法识别服务状态：$name" ;;
+        esac
+        N1_SERVICE_STATE=2 IPKG_INSTROOT=/ chroot "$root" /bin/sh /etc/rc.common "/etc/init.d/$name" "$action" || die "服务启动设置恢复失败：$name"
+        if [[ "$state" == stop-only ]]; then
+            # An upgrade must not start a formerly shutdown-only service.
+            rm -f -- "$root"/etc/rc.d/S[0-9][0-9]"$name"
+        fi
     done <"$input"
 }
 

@@ -282,50 +282,59 @@ preserve() {
         done <"$manifest"
     done
     : >"$stage/settings.list0"
-    for path in "${paths[@]}"; do
-        while IFS= read -r -d '' file; do
-            file=${file#/}
-            case "$file" in
-                etc/config/fstab|etc/fstab|etc/rc.local*|etc/n1-build*|etc/apk/world|etc/apk/arch|\
-                etc/apk/config|etc/apk/repositories.d/distfeeds.list|etc/passwd|etc/group|etc/shadow|\
-                etc/banner|etc/profile*|etc/inittab|etc/init.d*|etc/rc.d*|etc/uci-defaults*|etc/hotplug.d*|\
-                etc/modules*|etc/modprobe.d*|bin*|sbin*|lib*|usr/bin*|usr/sbin*|usr/libexec/n1*|\
-                usr/lib/lua/luci/i18n/n1.*.lmo|usr/share/ucode/luci/template/header.ut|\
-                www/luci-static/resources/ui.js|www/luci-static/resources/n1/upgrade.js|\
-                www/luci-static/resources/view/system/flash.js|www/luci-static/resources/view/status/include/10_system.js|\
-                boot*|dev*|proc*|sys*|tmp*|var*) continue ;;
-            esac
-            if [[ "$file" == etc/apk/repositories.d/* ]]; then
-                [[ ! -L "/$file" && ! -L "$account_root/$file" ]] ||
-                    die "软件源符号链接不受支持：$file"
-                if [[ -e "$account_root/$file" ]]; then
-                    cmp -s "/$file" "$account_root/$file" ||
-                        die "软件源同名冲突：$file；升级前请检查软件源"
-                fi
+    # A process substitution masks find's exit status. Reject even a partial
+    # listing before we archive settings or format the inactive partition.
+    local -a sources=()
+    for path in "${paths[@]}"; do sources+=("/$path"); done
+    if (( ${#sources[@]} )); then
+        find "${sources[@]}" -print0 >"$stage/settings.scan" ||
+            die '配置文件清单读取失败，已停止升级'
+    else
+        : >"$stage/settings.scan"
+    fi
+    while IFS= read -r -d '' file; do
+        file=${file#/}
+        case "$file" in
+            etc/config/fstab|etc/fstab|etc/rc.local*|etc/n1-build*|etc/apk/world|etc/apk/arch|\
+            etc/apk/config|etc/apk/repositories.d/distfeeds.list|etc/passwd|etc/group|etc/shadow|\
+            etc/banner|etc/profile*|etc/inittab|etc/init.d*|etc/rc.d*|etc/uci-defaults*|etc/hotplug.d*|\
+            etc/modules*|etc/modprobe.d*|bin*|sbin*|lib*|usr/bin*|usr/sbin*|usr/libexec/n1*|\
+            usr/lib/lua/luci/i18n/n1.*.lmo|usr/share/ucode/luci/template/header.ut|\
+            www/luci-static/resources/ui.js|www/luci-static/resources/n1/upgrade.js|\
+            www/luci-static/resources/view/system/flash.js|www/luci-static/resources/view/status/include/10_system.js|\
+            boot*|dev*|proc*|sys*|tmp*|var*) continue ;;
+        esac
+        if [[ "$file" == etc/apk/repositories.d/* ]]; then
+            [[ ! -L "/$file" && ! -L "$account_root/$file" ]] ||
+                die "软件源符号链接不受支持：$file"
+            if [[ -e "$account_root/$file" ]]; then
+                cmp -s "/$file" "$account_root/$file" ||
+                    die "软件源同名冲突：$file；升级前请检查软件源"
             fi
-            if [[ "$file" == etc/apk/keys/* ]] && n1_is_base_key / "$file"; then continue; fi
-            if [[ "$file" == etc/apk/keys/* && -f "$account_root/$file" ]]; then
-                cmp -s "/$file" "$account_root/$file" || die "软件源密钥冲突：$file"
-            fi
-            if [[ "$file" == usr/lib/* && ${registered[$file]:-0} != 1 ]]; then continue; fi
-            [[ "$file" != *$'\n'* && "$file" != *$'\t'* && "$file" != ../* && "$file" != */../* ]] || die '备份路径不安全'
-            owner=$(stat -c '%u:%g' "/$file")
-            uid=${owner%:*}; gid=${owner#*:}
-            if [[ ${users[$uid]:-0} == 0 ]]; then
-                account=$(awk -F: -v id="$uid" '$3==id {print $1;exit}' /etc/passwd)
-                other=$(awk -F: -v name="$account" '$1==name {print $3;exit}' "$account_root/etc/passwd")
-                [[ -n "$account" && "$other" == "$uid" ]] || die "配置文件的账户编号不兼容，已停止升级：$file"
-                users[$uid]=1
-            fi
-            if [[ ${groups[$gid]:-0} == 0 ]]; then
-                account=$(awk -F: -v id="$gid" '$3==id {print $1;exit}' /etc/group)
-                other=$(awk -F: -v name="$account" '$1==name {print $3;exit}' "$account_root/etc/group")
-                [[ -n "$account" && "$other" == "$gid" ]] || die "配置文件的组编号不兼容，已停止升级：$file"
-                groups[$gid]=1
-            fi
-            printf '%s\0' "$file" >>"$stage/settings.list0"
-        done < <(find "/$path" -print0)
-    done
+        fi
+        if [[ "$file" == etc/apk/keys/* ]] && n1_is_base_key / "$file"; then continue; fi
+        if [[ "$file" == etc/apk/keys/* && -f "$account_root/$file" ]]; then
+            cmp -s "/$file" "$account_root/$file" || die "软件源密钥冲突：$file"
+        fi
+        if [[ "$file" == usr/lib/* && ${registered[$file]:-0} != 1 ]]; then continue; fi
+        [[ "$file" != *$'\n'* && "$file" != *$'\t'* && "$file" != ../* && "$file" != */../* ]] || die '备份路径不安全'
+        owner=$(stat -c '%u:%g' "/$file")
+        uid=${owner%:*}; gid=${owner#*:}
+        if [[ ${users[$uid]:-0} == 0 ]]; then
+            account=$(awk -F: -v id="$uid" '$3==id {print $1;exit}' /etc/passwd)
+            other=$(awk -F: -v name="$account" '$1==name {print $3;exit}' "$account_root/etc/passwd")
+            [[ -n "$account" && "$other" == "$uid" ]] || die "配置文件的账户编号不兼容，已停止升级：$file"
+            users[$uid]=1
+        fi
+        if [[ ${groups[$gid]:-0} == 0 ]]; then
+            account=$(awk -F: -v id="$gid" '$3==id {print $1;exit}' /etc/group)
+            other=$(awk -F: -v name="$account" '$1==name {print $3;exit}' "$account_root/etc/group")
+            [[ -n "$account" && "$other" == "$gid" ]] || die "配置文件的组编号不兼容，已停止升级：$file"
+            groups[$gid]=1
+        fi
+        printf '%s\0' "$file" >>"$stage/settings.list0"
+    done <"$stage/settings.scan"
+    rm -f "$stage/settings.scan"
     tar --null --no-recursion -czpf "$stage/settings.tar.gz" -C / -T "$stage/settings.list0"
     awk -F: '$1=="root" {print; n++} END {if(n!=1)exit 1}' /etc/shadow >"$stage/root.shadow"
     n1_save_services / "$stage/services.list"
@@ -532,7 +541,7 @@ finish() {
         cleanup_ok=0
     fi
     rm -rf -- "$stage/prepared-root" "$stage/new-boot" || cleanup_ok=0
-    rm -f -- "$stage/settings.tar.gz" "$stage/root.shadow" || cleanup_ok=0
+    rm -f -- "$stage/settings.tar.gz" "$stage/root.shadow" "$stage/settings.scan" || cleanup_ok=0
     if [[ $result != 0 ]]; then
         record_failure
         echo failed >"$stage/state"

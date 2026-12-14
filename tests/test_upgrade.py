@@ -308,7 +308,7 @@ unmount_loop_auto
     (oldroot / 'etc/rc.d').mkdir()
     (oldroot / 'etc/rc.d/S50cron').symlink_to('../init.d/cron')
     base_env = rootfiles[build_env_path]
-    for mode in ['clean', 'keep', 'keep-612', 'keep-package', 'keep-feed-conflict',
+    for mode in ['clean', 'keep', 'keep-612', 'keep-package', 'keep-feed-conflict', 'keep-scan-error',
                  'package-failure', 'owner-failure', 'backup-failure',
                  'root-failure', 'fs-failure', 'boot-failure', 'boot-verify-failure', 'delete-failure',
                  'restore-failure', 'pending-restore', 'pending-reboot', 'reboot-failure']:
@@ -340,6 +340,13 @@ inactive=3; disk=fixture; root=old-root; lock=$stage/lock
 mkdir -p "$lock"
 oldroot=$6; mode=$7
 uuidgen() { echo new-root-uuid; }
+find() {
+    if [[ "$mode" == keep-scan-error && "$1" == "$oldroot/etc/config" ]]; then
+        printf '%s\0' "$oldroot/etc/config/network"
+        return 23
+    fi
+    command find "$@"
+}
 mkfs.btrfs() { echo formatted >>"$stage/calls"; }
 stat() {
     if [[ "$2" == '%u:%g' ]]; then
@@ -416,11 +423,14 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         result = subprocess.run(['bash', '-c', script, 'test', str(helper), str(stage),
                                  checksum(upload), str(image_root), str(runtime), str(oldroot), mode],
                                 capture_output=True, text=True, env=env)
-        if mode in ['package-failure', 'owner-failure', 'keep-feed-conflict', 'backup-failure',
+        if mode in ['package-failure', 'owner-failure', 'keep-feed-conflict', 'keep-scan-error', 'backup-failure',
                     'pending-restore', 'pending-reboot']:
             assert result.returncode != 0
             assert not (stage / 'calls').exists(), 'Preflight failure must precede formatting'
             assert (live_boot / 'old-boot').read_text() == 'original'
+            if mode == 'keep-scan-error':
+                assert '配置文件清单读取失败' in result.stderr
+                assert not (stage / 'settings.scan').exists()
             if mode == 'pending-restore':
                 assert (stage / 'boot-backup/boot.tar').read_text() == 'existing recovery archive'
                 assert '尚未完成核验' in result.stderr

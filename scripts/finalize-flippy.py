@@ -14,7 +14,7 @@ from pathlib import Path
 root, boot, packit = (Path(p).resolve() for p in sys.argv[1:4])
 uuid = sys.argv[4]
 project = Path(os.environ['N1_PROJECT']).resolve()
-original = project / '.work/immortalwrt/rootfs-audit'
+original = Path(os.environ.get('N1_WORK_DIR') or project / '.work/immortalwrt') / 'rootfs-audit'
 pins = dict(line.split('=', 1) for line in
             (project / 'config/common.env').read_text().splitlines()
             if line and not line.startswith('#'))
@@ -132,6 +132,13 @@ action_line = 'action=${2:-help}\nshift 2\n'
 assert rc_text.count(action_line) == 1, 'Unknown rc.common action dispatch'
 rc_common.write_text(rc_text.replace(action_line, action_line + '''
 if [ "${IPKG_INSTROOT:-}" = / ]; then
+	# Legacy N1 keep upgrades run the target rc.common inside a chroot.
+	# Their S-only service list always reports umount as disabled.
+	if [ "${N1_SERVICE_STATE:-}" != 2 ] && [ "$initscript" = /etc/init.d/umount ] &&
+	   [ "$action" = disable ] && [ -d /.snapshots/etc-000 ] &&
+	   [ -L /etc/rc.d/K90umount ]; then
+		exit 0
+	fi
 	case "$action" in
 		enable|disable) mkdir -p /var/lock || exit 1 ;;
 	esac

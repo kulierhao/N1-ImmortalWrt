@@ -8,6 +8,7 @@ source "$project/scripts/lib.sh"
     echo 'Missing resolved-upstream build lock; refusing to package N1 firmware' >&2
     exit 1
 }
+if [[ -n "${N1_WORK_DIR:-}" ]]; then N1_WORK_DIR=$(realpath "$N1_WORK_DIR"); fi
 upstream=$(realpath "${1:?Pass the pinned Flippy checkout directory}")
 [[ $(git -C "$upstream" rev-parse HEAD) == "$PACKIT_COMMIT" ]]
 mkdir -p "$project/.work" "$project/dist" "$project/dist/release"
@@ -33,7 +34,7 @@ SFE_FLOW=0
 EOF
 (
     cd "$upstream"
-    sudo env N1_PROJECT="$project" N1_PACKIT="$upstream" N1_RESOLVED_ENV="$N1_RESOLVED_ENV" bash ./mk_s905d_n1.sh
+    sudo env N1_PROJECT="$project" N1_PACKIT="$upstream" N1_WORK_DIR="${N1_WORK_DIR:-}" N1_RESOLVED_ENV="$N1_RESOLVED_ENV" bash ./mk_s905d_n1.sh
 ) 2>&1 | tee "$project/dist/packaging.log"
 mapfile -t images < <(find "$upstream/output" -maxdepth 1 -type f -name "openwrt_s905d_n1_*k${KERNEL_RELEASE}*.img")
 [[ ${#images[@]} -eq 1 ]] || { echo 'Expected exactly one N1 disk image' >&2; exit 1; }

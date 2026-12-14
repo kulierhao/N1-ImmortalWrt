@@ -29,7 +29,8 @@ for mode in (0, 1):
         fixture = base / 'project'
         root = base / 'root'
         boot = base / 'boot'
-        original = fixture / '.work/immortalwrt/rootfs-audit'
+        work = base / 'custom-work' if mode else fixture / '.work/immortalwrt'
+        original = work / 'rootfs-audit'
         for name in ['scripts', 'files', 'config']:
             shutil.copytree(project / name, fixture / name)
         (fixture / 'dist').mkdir()
@@ -43,9 +44,11 @@ for mode in (0, 1):
         write(root / 'etc/first_run.sh', b'#!/bin/sh\nexit 0\n')
         write(root / 'etc/init.d/n1-hardware', b'#!/bin/sh\nexit 0\n')
         stock_rc = '''#!/bin/sh
+initscript=$1
 action=${2:-help}
 shift 2
-case "$action" in enable|disable) : > /var/lock/procd_cron.lock ;; esac
+case "$action" in enable|disable) : > /var/lock/procd_cron.lock || exit 1 ;; esac
+if [ "$action" = disable ]; then rm -f "$TEST_RC"/K??"${initscript##*/}"; fi
 '''
         write(root / 'etc/rc.common', stock_rc.encode())
         for name in ['etc/rc.local', 'etc/rc.local.orig']:
@@ -76,7 +79,7 @@ case "$action" in enable|disable) : > /var/lock/procd_cron.lock ;; esac
         write(root / 'lib/u-boot/u-boot-2015-phicomm-n1.bin',
               (packit / 'files/s905d/u-boot-2015-phicomm-n1.bin').read_bytes())
         # Ownership needs root on CI; mock only chown in this unprivileged file test.
-        with patch.dict(os.environ, {'N1_PROJECT': str(fixture)}), \
+        with patch.dict(os.environ, {'N1_PROJECT': str(fixture), 'N1_WORK_DIR': str(work) if mode else ''}), \
              patch.object(sys, 'argv', ['finalize', str(root), str(boot), str(packit), 'fixture-uuid']), \
              patch('os.chown'):
             runpy.run_path(str(fixture / 'scripts/finalize-flippy.py'), run_name='__main__')
@@ -102,6 +105,27 @@ case "$action" in enable|disable) : > /var/lock/procd_cron.lock ;; esac
         args[-1] = 'start'
         subprocess.run(args, env={**os.environ, 'IPKG_INSTROOT': ''}, check=True)
         assert not lockdir.exists()
+
+        # Replay r24's actual offline command against a target with etc-000.
+        # Old helpers emit 'disable' even when K90umount exists.
+        snap = legacy_root / '.snapshots/etc-000'
+        snap.mkdir(parents=True)
+        links = legacy_root / 'etc/rc.d'
+        links.mkdir(parents=True)
+        guard = patched_rc.replace('/var/lock', str(lockdir)).replace(
+            '/.snapshots/etc-000', str(snap)).replace('/etc/rc.d/K90umount', str(links / 'K90umount'))
+        for service, offline, protocol, expected in [
+            ('umount', '/', '', True), ('cron', '/', '', False),
+            ('umount', '/', '2', False), ('umount', '', '', False),
+        ]:
+            link = links / ('K90' + service)
+            link.unlink(missing_ok=True)
+            link.symlink_to('../init.d/' + service)
+            lockdir.mkdir(exist_ok=True)
+            subprocess.run(['sh', '-c', guard, 'rc.common', '/etc/init.d/' + service, 'disable'],
+                           env={**os.environ, 'IPKG_INSTROOT': offline, 'N1_SERVICE_STATE': protocol,
+                                'TEST_RC': str(links)}, check=True)
+            assert link.is_symlink() == expected, (service, offline, protocol)
 
         assert f"K510='{mode}'" in (root / 'etc/flippy-openwrt-release').read_text()
         assert sorted(str(p.relative_to(boot / 'dtb')) for p in (boot / 'dtb').rglob('*')) == [

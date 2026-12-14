@@ -40,7 +40,10 @@ with tarfile.open(sys.argv[1]) as archive:
     names=set(archive.getnames())
     assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
     assert archive.extractfile('etc/shadow').read().splitlines()[0].split(b':')[1] == b''
-    files = ('etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common',
+    shutdown = archive.getmember('etc/rc.d/K90umount')
+    assert shutdown.issym() and shutdown.linkname == '../init.d/umount'
+    assert (Path(sys.argv[4]) / shutdown.name).readlink() == Path(shutdown.linkname)
+    files = ('etc/init.d/umount', 'etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common',
              'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
              'www/luci-static/resources/n1/upgrade.js', 'www/luci-static/resources/view/system/flash.js',
              'www/luci-static/resources/ui.js')
