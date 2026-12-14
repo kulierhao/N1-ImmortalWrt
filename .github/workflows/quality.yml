@@ -82,3 +82,31 @@ jobs:
           python3 tests/test_carbon_update.py
           python3 tests/test_build_workflow.py
           node tests/test_upgrade_view.js
+
+  rename-r24:
+    name: 仅更正两条 r24 发布标题
+    if: github.event_name == 'push' && github.repository == 'spadesv/N1-ImmortalWrt' && github.ref == 'refs/heads/main' && github.event.before == '323758389cb0fed17cfc03932479ef0b39434dd1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: 保留标签、正文和所有附件
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rename_title() {
+            local endpoint="repos/spadesv/N1-ImmortalWrt/releases/$1" series="$2"
+            local tag="immortalwrt-25.12.2-${series}-20261214-r24"
+            local title="N1 · ImmortalWrt 25.12.2 · Flippy ${series} · r24"
+            local current
+            current=$(gh api "$endpoint")
+            jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false' <<< "$current" >/dev/null
+            if [[ $(jq -r .name <<< "$current") == "$title" ]]; then return 0; fi
+            [[ $(jq -r .name <<< "$current") == "N1 · ImmortalWrt 25.12.2 · Flippy ${series} · R24" ]]
+            gh api --method PATCH "$endpoint" -f name="$title" |
+              jq -e --arg title "$title" --arg tag "$tag" '.name == $title and .tag_name == $tag'
+          }
+          rename_title 480785313 6.12
+          rename_title 480785922 6.18
