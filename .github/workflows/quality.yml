@@ -31,7 +31,7 @@ jobs:
       - name: 准备源码检查环境
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-yaml zstd kmod
+          sudo apt-get install -y python3-yaml python3-cryptography zstd kmod
 
       - name: 检查源码
         run: bash scripts/check-source.sh
@@ -45,6 +45,9 @@ jobs:
           for series in 6.18 6.12; do
             python3 scripts/resolve-upstreams.py --kernel-series "$series"
             source "$N1_RESOLVED_ENV"
+            python3 scripts/build_metadata.py immortalwrt "$N1_RESOLVED_ENV" > "$RUNNER_TEMP/n1-$series.env"
+            grep -Fx "KERNEL_RELEASE=$KERNEL_RELEASE" "$RUNNER_TEMP/n1-$series.env"
+            grep -Fx "PACKIT_COMMIT=$PACKIT_COMMIT" "$RUNNER_TEMP/n1-$series.env"
             python3 scripts/check-kernel.py ".work/kernel-$KERNEL_VERSION.tar.gz" "dist/kernel-audit-$series.json"
           done
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"

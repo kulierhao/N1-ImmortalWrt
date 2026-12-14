@@ -7,6 +7,7 @@ Only the selected Flippy series and currently selected ImmortalWrt stable
 maintenance branch are eligible. Pin each resolved input for this build.
 """
 import argparse
+import base64
 import hashlib
 import http.client
 import json
@@ -21,11 +22,17 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 PROJECT = Path(__file__).resolve().parents[1]
 KERNEL_SERIES = ("6.18", "6.12")
 DEFAULT_KERNEL_SERIES = KERNEL_SERIES[0]
 FIRMWARE_INDEX = "https://downloads.immortalwrt.org/releases/"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")
+# ImmortalWrt 25.12 usign key, independent of the download mirror.
+# immortalwrt/keyring@14e1f88b521f6466dfcc06b055646cfa25e8e02f/usign/467a35c14d7fbc5c
+RELEASE_KEY = base64.b64decode("RWRGejXBTX+8XLYq8lHqqiiqkeAmXhfP0JxEleqViajPTJ8d/PVqQsDT")
 # Reviewed Carbon APK public key; a rotated key requires manual approval.
 CARBON_KEY_SHA256 = "c5187568040b024559e6dddbd752c4661455b0ccfb94a66b013f05eb28ef9a0b"
 
@@ -146,6 +153,20 @@ class IndexLinks(HTMLParser):
             self.links.extend(value for key, value in attrs if key == "href" and value)
 
 
+def verify_checksums(checks, signature, key=RELEASE_KEY):
+    # The usign wire format is Ed + 8-byte key ID + Ed25519 key/signature.
+    lines = signature.splitlines()
+    if len(lines) != 2 or not lines[0].startswith("untrusted comment:"):
+        raise ValueError("Malformed ImmortalWrt checksum signature")
+    signed = base64.b64decode(lines[1], validate=True)
+    if (len(key) != 42 or key[:2] != b"Ed" or len(signed) != 74 or signed[:10] != key[:10]):
+        raise ValueError("Unrecognized ImmortalWrt release key or signature format")
+    try:
+        Ed25519PublicKey.from_public_bytes(key[10:]).verify(signed[10:], checks.encode("utf-8"))
+    except InvalidSignature as error:
+        raise ValueError("Invalid ImmortalWrt checksum signature") from error
+
+
 def select_firmware(index_html, current_version, sha256sums):
     branch = re.fullmatch(r"([0-9]+\.[0-9]+)\.([0-9]+)", current_version)
     if not branch:
@@ -161,6 +182,8 @@ def select_firmware(index_html, current_version, sha256sums):
     if not matches:
         raise ValueError("No stable ImmortalWrt release for " + series)
     version = max(matches)[1]
+    if max(matches)[0] < int(branch.group(2)):
+        raise ValueError("Stable release index is older than the supported baseline")
     base = FIRMWARE_INDEX + version + "/targets/armsr/armv8"
     name = "immortalwrt-imagebuilder-" + version + "-armsr-armv8.Linux-x86_64.tar.zst"
     checks = {}
@@ -266,7 +289,11 @@ def resolve(project=PROJECT, *, kernel_series=DEFAULT_KERNEL_SERIES):
     if not stable:
         raise ValueError("No stable maintenance release available")
     version = series + "." + str(max(stable))
-    checks = read_text(FIRMWARE_INDEX + version + "/targets/armsr/armv8/sha256sums")
+    sums_url = FIRMWARE_INDEX + version + "/targets/armsr/armv8/sha256sums"
+    checks = read_text(sums_url)
+    signature = read_text(sums_url + ".sig")
+    verify_checksums(checks, signature)
+    print("Verified ImmortalWrt", version, "sha256sums with usign key", RELEASE_KEY[2:10].hex())
     firmware = select_firmware(index, match.group(1), checks)
     kernel = select_kernel(api_release("ophub/kernel", "tags/kernel_flippy"), kernel_series)
     carbon = select_carbon(api_release("mrjoechen/luci-theme-carbon", "latest"))
@@ -291,6 +318,8 @@ def resolve(project=PROJECT, *, kernel_series=DEFAULT_KERNEL_SERIES):
         "resolved_at_utc": datetime.now(timezone.utc).isoformat(),
         "kernel_series": kernel_series,
         "firmware": firmware,
+        "checksums": {"url": sums_url, "sha256": hashlib.sha256(checks.encode()).hexdigest(),
+                      "usign_key": RELEASE_KEY[2:10].hex(), "signature": signature.splitlines()[1]},
         "packit": {"repository": "unifreq/openwrt_packit", "branch": "master", "commit": packit},
         "kernel": kernel | {"release": release},
         "carbon": carbon,

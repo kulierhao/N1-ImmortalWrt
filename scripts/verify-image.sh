@@ -140,6 +140,10 @@ if grep -q '^CONFIG_BTRFS_FS=m$' "$temp/boot/config-$KERNEL_RELEASE"; then
     [[ -n "$found" ]]
 fi
 cmp "$project/files/common/etc/uci-defaults/zz-spadesv-n1" "$root/etc/uci-defaults/zz-spadesv-n1"
+cmp "$project/dist/build.env" "$root/etc/n1-build/build.env"
+cmp "$project/dist/build-revision.txt" "$root/etc/n1-build/build-revision"
+grep -Fxq "KERNEL_RELEASE=$KERNEL_RELEASE" "$root/etc/n1-build/build.env"
+grep -Fxq "PACKIT_COMMIT=$PACKIT_COMMIT" "$root/etc/n1-build/build.env"
 grep -Fxq "N1_DEFAULT_LAN_IP=$N1_DEFAULT_LAN_IP" "$root/etc/n1-build/build.env"
 cmp "$project/files/common/etc/sysctl.d/99-n1-bypass.conf" "$root/etc/sysctl.d/99-n1-bypass.conf"
 cmp "$project/files/$N1_SYSTEM/usr/libexec/n1/proxy-preset.sh" "$root/usr/libexec/n1/proxy-preset.sh"

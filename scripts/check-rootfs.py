@@ -13,14 +13,11 @@ from pathlib import Path
 
 from check_carbon_updater import check_carbon_updater
 from network_deps import check_defaults
+from build_metadata import read_settings
 
 root = Path(sys.argv[1]).absolute()
 report = Path(sys.argv[2])
-settings = {}
-for line in (root / 'etc/n1-build/build.env').read_text().splitlines():
-    if line.strip() and not line.startswith('#'):
-        key, value = line.split('=', 1)
-        settings[key] = shlex.split(value)[0] if value else ''
+settings = read_settings(root / 'etc/n1-build/build.env')
 assert settings['N1_SYSTEM'] == 'immortalwrt'
 assert settings['DISTRIBUTION'] == 'ImmortalWrt'
 IPv4Address(settings['N1_DEFAULT_LAN_IP'])

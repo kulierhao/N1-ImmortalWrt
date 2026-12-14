@@ -11,14 +11,14 @@ source "$project/scripts/lib.sh"
 if [[ -n "${N1_WORK_DIR:-}" ]]; then N1_WORK_DIR=$(realpath "$N1_WORK_DIR"); fi
 upstream=$(realpath "${1:?Pass the pinned Flippy checkout directory}")
 [[ $(git -C "$upstream" rev-parse HEAD) == "$PACKIT_COMMIT" ]]
-mkdir -p "$project/.work" "$project/dist" "$project/dist/release"
+mkdir -p "$project/.work" "$project/dist"
+mkdir "$project/dist/release" "$project/.work/kernel"
 kernel="$project/.work/kernel-$KERNEL_VERSION.tar.gz"
 if [[ ! -f "$kernel" ]]; then
     curl --fail --location --retry 3 --max-time 600 \
         "https://github.com/ophub/kernel/releases/download/kernel_flippy/$KERNEL_VERSION.tar.gz" -o "$kernel"
 fi
 python3 "$project/scripts/check-kernel.py" "$kernel" "$project/dist/kernel-audit.json"
-mkdir -p "$project/.work/kernel"
 tar -xzf "$kernel" -C "$project/.work/kernel"
 cp "$project/dist/n1-immortalwrt-$FIRMWARE_VERSION-rootfs.tar.gz" "$upstream/openwrt-armsr-armv8-generic-rootfs.tar.gz"
 python3 "$project/scripts/prepare-flippy.py" "$upstream"

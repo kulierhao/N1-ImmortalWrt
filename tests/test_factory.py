@@ -15,7 +15,10 @@ with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)/'root';boot=Path(tmp)/'boot';root.mkdir();boot.mkdir()
     # Match Flippy's trimmed rootfs, where an unused /opt is absent.
     for name in ['root','etc','bin','sbin','lib','usr','www']:(root/name).mkdir()
-    files=['etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1',
+    (root/'etc/rc.d').mkdir()
+    shutdown = root/'etc/rc.d/K90umount'
+    shutdown.symlink_to('../init.d/umount')
+    files=['etc/init.d/umount', 'etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1',
            'etc/rc.common', 'etc/rc.local.orig',
            'usr/bin/sing-box','usr/sbin/emmc','usr/sbin/n1-install','sbin/firstboot',
            'etc/init.d/n1-hardware','usr/libexec/n1/network-sync.sh','lib/modules/test/kernel/example.ko',
@@ -80,6 +83,9 @@ with tempfile.TemporaryDirectory() as tmp:
     }}))
     command = [sys.executable, '-c', verify, factory/'rootfs.tar.gz', factory/'boot.tar.gz', boot, root, 'test', audit]
     subprocess.run(command, check=True)
+    shutdown.unlink()
+    assert subprocess.run(command, capture_output=True).returncode != 0
+    shutdown.symlink_to('../init.d/umount')
     for path, invalid in [(modules/'drivers/net/dummy.ko', b'vermagic=wrong SMP'),
                           (modules/'net/netfilter/nft_socket.ko', b'vermagic=test SMP changed'),
                           (modules/'drivers/net/wireguard/wireguard.ko', b'vermagic=test SMP bad'),

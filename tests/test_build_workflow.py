@@ -169,6 +169,9 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1,
         (base / 'firmware/build.env').write_text(
             f'FIRMWARE_VERSION=25.12.2\nKERNEL_RELEASE={kernel}\n'
             'CARBON_PACKAGE_VERSION=1.1.6-r1\nN1_DEFAULT_LAN_IP=192.168.5.253\n')
+        if config.get('extra_env'):
+            with (base / 'firmware/build.env').open('a') as stream:
+                stream.write(config['extra_env'] + '\n')
         (base / 'firmware/resolved-package-versions.txt').write_text(
             'luci-app-homeproxy=1.0\nsing-box=1.0\n')
         env = {**fixture_env(base, config, series),
@@ -183,6 +186,7 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1,
         result = subprocess.run(['bash', '-euo', 'pipefail', '-c', release_script],
                                 cwd=base, env=env, capture_output=True, text=True)
         if config.get('reject_before_api'):
+            assert not (base / 'unexpected-execution').exists()
             assert result.returncode != 0 and not (base / 'calls.jsonl').exists(), result.stderr
             return
         if config.get('wrong_revision'):
@@ -264,6 +268,9 @@ run_case({}, tag)
 run_case({'releases': {tag_612: other}}, tag)
 run_case({'releases': {tag: other}}, tag_612, series='6.12', release_tag=tag_612)
 run_case({'releases': {tag: other, tag_612: other}}, tag_25, release_tag=tag_25)
+for invalid in ('touch unexpected-execution', 'FOO=$(touch unexpected-execution)',
+                'FIRMWARE_VERSION=25.12.2', 'N1_DEFAULT_LAN_IP=999.0.0.0'):
+    run_case({'reject_before_api': True, 'extra_env': invalid}, None)
 run_case({'reject_before_api': True}, None, release_tag=tag_612)
 run_case({'reject_before_api': True, 'kernel': kernels['6.12']}, None)
 run_case({'reject_before_api': True, 'audit_kernel': kernels['6.12']}, None)

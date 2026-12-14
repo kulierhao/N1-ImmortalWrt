@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Stable channel / integrity / version-matching resolver regression tests."""
+import base64
 import importlib.util
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import hashlib
 import io
 import tarfile
@@ -17,6 +20,30 @@ spec = importlib.util.spec_from_file_location(
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
+# Exercise the same renderer used to generate both the router and CI copies.
+import runpy
+metadata = runpy.run_path(str(project / 'scripts/build_metadata.py'))
+with tempfile.TemporaryDirectory() as tmp:
+    lock = Path(tmp) / 'resolved.env'
+    inputs = {'KERNEL_VERSION': '6.12.121', 'KERNEL_RELEASE': '6.12.121-flippy-95+o',
+              'KERNEL_SHA256': 'f'*64, 'PACKIT_COMMIT': 'b'*40, 'FIRMWARE_VERSION': '25.12.3',
+              'IMAGEBUILDER_NAME': 'builder.tar.zst', 'IMAGEBUILDER_BASE': 'https://example.org',
+              'IMAGEBUILDER_SHA256': 'a'*64, 'CARBON_PACKAGE_VERSION': '1.2.4-r1'}
+    data = ''.join(f'{k}={v}\n' for k,v in inputs.items())
+    lock.write_text(data)
+    settings = metadata['effective'](project / 'config', 'immortalwrt', lock)
+    assert inputs.items() <= settings.items() and settings['CPU_GOVERNOR'] == 'schedutil'
+    for bad in [data + 'KERNEL_VERSION=6.18.66\n', data + 'CPU_GOVERNOR=ondemand\n',
+                data + 'KEY=$(invalid)\n', data.replace('KERNEL_VERSION=6.12.121\n', '')]:
+        lock.write_text(bad)
+        try:
+            metadata['effective'](project / 'config', 'immortalwrt', lock)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Accepted invalid metadata")
+
+
 def asset(repo, tag, name, rev="a"*64):
     return {"name": name,
             "browser_download_url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
@@ -27,6 +54,30 @@ official = """<a href="25.12-SNAPSHOT/">snapshot</a><a href="25.12.0/">zero</a>
 <a href="26.01.0/">another major</a>"""
 filename = "immortalwrt-imagebuilder-25.12.3-armsr-armv8.Linux-x86_64.tar.zst"
 checksums = "b"*64 + " *" + filename + "\n"
+private = Ed25519PrivateKey.generate()
+key = b'Ed12345678' + private.public_key().public_bytes(
+    serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+def signed(data):
+    return "untrusted comment: fixture\n" + base64.b64encode(
+        key[:10] + private.sign(data.encode())).decode() + "\n"
+module.verify_checksums(checksums, signed(checksums), key)
+for data, signature, pub in [
+        (checksums + ' ', signed(checksums), key), (checksums, '', key),
+        (checksums, signed(checksums), module.RELEASE_KEY),
+        (checksums, "untrusted comment: test\n#bad\n", key),
+        (checksums, signed(checksums), key[:-1] + bytes([key[-1] ^ 1]))]:
+    try:
+        module.verify_checksums(data, signature, pub)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted unverified release checksums")
+try:
+    module.select_firmware(official, "25.12.4", checksums)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted an index older than the project baseline")
 chosen = module.select_firmware(official, "25.12.2", checksums)
 assert chosen["FIRMWARE_VERSION"] == "25.12.3"
 assert chosen["IMAGEBUILDER_SHA256"] == "b"*64

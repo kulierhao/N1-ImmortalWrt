@@ -19,12 +19,19 @@ filename="$IMAGEBUILDER_NAME"
 fetch() { curl --fail --location --retry 3 --connect-timeout 30 --max-time 600 "$1" -o "$2"; }
 verify() { printf '%s  %s\n' "$1" "$2" | sha256sum -c -; }
 
-if [[ ! -f "$archive" ]]; then fetch "$base/$filename" "$archive"; fi
-verify "$IMAGEBUILDER_SHA256" "$archive"
-if [[ ! -d "$ib" ]]; then
-    tar --zstd -xf "$archive" -C "$work"
-    mv "$work/${filename%.tar.zst}" "$ib"
+# A retry may reuse verified downloads, never a partially modified tree.
+for path in "$ib" "$work/rootfs-audit" "$work/${filename%.tar.zst}" "$work/carbon-keys" "$output/release"; do
+    [[ ! -e "$path" && ! -L "$path" ]] || { echo "Fresh build directory required: $path exists" >&2; exit 1; }
+done
+if [[ ! -f "$archive" ]]; then
+    fetch "$base/$filename" "$archive.partial"
+    verify "$IMAGEBUILDER_SHA256" "$archive.partial"
+    mv "$archive.partial" "$archive"
+else
+    verify "$IMAGEBUILDER_SHA256" "$archive"
 fi
+tar --zstd -xf "$archive" -C "$work"
+mv "$work/${filename%.tar.zst}" "$ib"
 mkdir -p "$ib/tmp" "$ib/files" "$ib/packages"
 # ImageBuilder's bundled LibreSSL cannot load the runner's OpenSSL 3 provider
 # modules. Use a minimal compatible config for key generation; keep all APK
@@ -55,8 +62,7 @@ cp -a "$project/files/$N1_SYSTEM/." "$ib/files/"
 mkdir -p "$ib/files/usr/share/n1"
 cp "$project/NOTICE" "$ib/files/usr/share/n1/NOTICE"
 mkdir -p "$ib/files/etc/n1-build"
-cat "$project/config/common.env" "$project/config/$N1_SYSTEM/build.env" "$N1_RESOLVED_ENV" > "$ib/files/etc/n1-build/build.env"
-printf 'N1_SYSTEM=%s\n' "$N1_SYSTEM" >> "$ib/files/etc/n1-build/build.env"
+python3 "$project/scripts/build_metadata.py" "$N1_SYSTEM" "$N1_RESOLVED_ENV" > "$ib/files/etc/n1-build/build.env"
 
 git -C "$project" rev-parse HEAD > "$ib/files/etc/n1-build/source-commit" 2>/dev/null || printf 'local-uncommitted\n' > "$ib/files/etc/n1-build/source-commit"
 chmod 0755 "$ib/files/etc/uci-defaults/zz-spadesv-n1" "$ib/files/usr/bin/n1-diagnose" "$ib/files/usr/libexec/n1/proxy-preset.sh"
@@ -125,7 +131,7 @@ mapfile -t roots < <(find "$manifest_dir" -maxdepth 1 -type f -name '*rootfs.tar
 tree="$work/rootfs-audit"
 [[ ! -e "$tree" ]] || { echo "Fresh work directory required: $tree exists" >&2; exit 1; }
 mkdir -p "$tree"
-tar -xzf "${roots[0]}" -C "$tree"
+tar -xzpf "${roots[0]}" -C "$tree"
 
 # Keep optional VPN and traffic-control drivers available for kernel requests
 # without adding them to the default boot workload.

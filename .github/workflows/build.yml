@@ -58,20 +58,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 检查源码与构建配置
-        run: |
-          bash scripts/check-source.sh
-          python3 tests/test_upstream_resolver.py
-          python3 tests/test_build_workflow.py
-
       - name: 安装构建依赖
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential btrfs-progs dosfstools parted \
             util-linux uuid-runtime zstd qemu-utils qemu-user genisoimage squashfs-tools \
-            rsync curl jq python3 python3-yaml unzip tar gzip file binutils \
+            rsync curl jq python3 python3-yaml python3-cryptography unzip tar gzip file binutils \
             openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
             xsltproc bzip2 xz-utils p7zip-full u-boot-tools
+
+      - name: 检查源码与构建配置
+        run: |
+          bash scripts/check-source.sh
+          python3 tests/test_upstream_resolver.py
+          python3 tests/test_build_workflow.py
 
       # Count published releases only. A retry, a bare tag or a draft is not a revision.
       - &series_number
@@ -158,6 +158,10 @@ jobs:
           path: .work/flippy
           persist-credentials: false
 
+      - name: 使用本次构建的软件源验证扩展依赖
+        if: inputs.publish
+        run: bash tests/test_network_feeds.sh
+
       - name: 测试安装与系统适配脚本
         run: |
           python3 tests/test_install_modes.py .work/flippy/files/openwrt-install-amlogic
@@ -184,6 +188,24 @@ jobs:
         env:
           N1_BUILD_NUMBER: ${{ steps.series_number.outputs.number }}
         run: bash scripts/package-n1.sh .work/flippy
+
+      - name: 保留正式构建的精简校验记录
+        if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: n1-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/resolved-upstreams.json
+            dist/build.env
+            dist/build-revision.txt
+            dist/*.manifest
+            dist/resolved-package-versions.txt
+            dist/package-sha256sums.txt
+            dist/kernel-audit.json
+            dist/image-audit.txt
+            dist/release/SHA256SUMS
+          retention-days: 90
+          if-no-files-found: error
 
       - name: 上传固件与构建记录
         if: always()
@@ -231,11 +253,12 @@ jobs:
           set -euo pipefail
           cd firmware/release
           test -s SHA256SUMS
-          sha256sum -c SHA256SUMS
           shopt -s nullglob
           images=(*.img.gz)
           [[ ${#images[@]} -eq 1 ]]
           test -s "${images[0]}"
+          [[ "${images[0]}" =~ ^immortalwrt-[0-9a-z.+-]+\.img\.gz$ ]]
+          [[ $(sha256sum -- "${images[0]}") == "$(cat SHA256SUMS)" ]]
 
       # A release-only retry can happen after another build has published.
       - *series_number
@@ -252,7 +275,29 @@ jobs:
           [[ "$NEXT_NUMBER" =~ ^[1-9][0-9]*(\.[1-9][0-9]*)?$ ]]
           [[ "$FIRMWARE_ARTIFACT" =~ ^n1-firmware-${GITHUB_RUN_ID}-[1-9][0-9]*$ ]]
           revision="r${number}"
-          source firmware/build.env
+          # Only literal data crosses the build/release permission boundary.
+          python3 - > release-fields <<'PY'
+          import ipaddress, re
+          from pathlib import Path
+          fields = {}
+          for line in Path('firmware/build.env').read_text().splitlines():
+              if not re.fullmatch(r'[A-Z][A-Z0-9_]*=[A-Za-z0-9_./:+~-]+', line):
+                  raise SystemExit('Invalid build metadata')
+              key, value = line.split('=', 1)
+              if key in fields:
+                  raise SystemExit('Duplicate build metadata field')
+              fields[key] = value
+          for key, pattern in {
+              'FIRMWARE_VERSION': r'[0-9]+\.[0-9]+\.[0-9]+',
+              'KERNEL_RELEASE': r'6\.(12|18)\.[0-9]+-flippy-[0-9]+\+o?',
+              'CARBON_PACKAGE_VERSION': r'[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+',
+          }.items():
+              if not re.fullmatch(pattern, fields.get(key, '')):
+                  raise SystemExit('Invalid ' + key)
+          print(fields['FIRMWARE_VERSION'], fields['KERNEL_RELEASE'], fields['CARBON_PACKAGE_VERSION'],
+                ipaddress.IPv4Address(fields['N1_DEFAULT_LAN_IP']))
+          PY
+          read -r FIRMWARE_VERSION KERNEL_RELEASE CARBON_PACKAGE_VERSION N1_DEFAULT_LAN_IP < release-fields
           [[ "$KERNEL_RELEASE" == "$KERNEL_SERIES".* ]]
           [[ "$RELEASE_TAG" == "immortalwrt-${FIRMWARE_VERSION}-${KERNEL_SERIES}-"* ]]
           grep -Fx "Kernel: ${KERNEL_RELEASE}" firmware/image-audit.txt
@@ -289,7 +334,7 @@ jobs:
             printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
             app_version=$(awk -F= '$1=="luci-app-homeproxy" { print $2 }' firmware/resolved-package-versions.txt)
             core_version=$(awk -F= '$1=="sing-box" { print $2 }' firmware/resolved-package-versions.txt)
-            [[ -n "$app_version" && -n "$core_version" ]]
+            [[ "$app_version" =~ ^[a-zA-Z0-9.+_~:-]+$ && "$core_version" =~ ^[a-zA-Z0-9.+_~:-]+$ ]]
             printf 'Carbon %s · HomeProxy %s · sing-box %s\n\n' "$CARBON_PACKAGE_VERSION" "$app_version" "$core_version"
             printf '默认地址：`%s` · 用户：`root` · 密码：空\n\n' "$N1_DEFAULT_LAN_IP"
             printf '[安装说明](https://github.com/%s#-刷入-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
