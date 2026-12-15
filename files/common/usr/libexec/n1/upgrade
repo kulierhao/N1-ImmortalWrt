@@ -294,6 +294,12 @@ preserve() {
     fi
     while IFS= read -r -d '' file; do
         file=${file#/}
+        # Treat ./etc/... from a custom keep list like /etc/... before
+        # excluding firmware-owned files. Reject ambiguous path components.
+        while [[ "$file" == ./* ]]; do file=${file#./}; done
+        case "$file" in
+            ''|/*|.|..|*/.|*/..|*//*|*/./*|../*|*/../*) die '备份路径不安全' ;;
+        esac
         case "$file" in
             etc/config/fstab|etc/fstab|etc/rc.common|etc/rc.local*|etc/n1-build*|etc/apk/world|etc/apk/arch|\
             etc/apk/config|etc/apk/repositories.d/distfeeds.list|etc/passwd|etc/group|etc/shadow|\
@@ -317,7 +323,7 @@ preserve() {
             cmp -s "/$file" "$account_root/$file" || die "软件源密钥冲突：$file"
         fi
         if [[ "$file" == usr/lib/* && ${registered[$file]:-0} != 1 ]]; then continue; fi
-        [[ "$file" != *$'\n'* && "$file" != *$'\t'* && "$file" != ../* && "$file" != */../* ]] || die '备份路径不安全'
+        [[ "$file" != *$'\n'* && "$file" != *$'\t'* ]] || die '备份路径不安全'
         owner=$(stat -c '%u:%g' "/$file")
         uid=${owner%:*}; gid=${owner#*:}
         if [[ ${users[$uid]:-0} == 0 ]]; then
@@ -355,14 +361,8 @@ clear_boot() (
     for path in /boot/*; do rm -rf -- "$path" || exit 1; done
 )
 
-check_running_boot() {
-    local uuid
-    [[ ! -e "$stage/boot-backup/pending" ]] ||
-        die '上次启动文件处理尚未完成核验。请保持设备运行，通过 SSH 检查升级日志。'
-    uuid=$(lsblk -dn -o UUID "$root") || die '无法读取当前系统分区的 UUID'
-    [[ -n "$uuid" && -s /boot/zImage && -s /boot/uInitrd && -s /boot/uEnv.txt ]] ||
-        die '当前启动文件不完整，已停止升级'
-    awk -v expected="root=UUID=$uuid" '
+valid_boot_root() {
+    awk -v expected="root=UUID=$2" '
         /^APPEND=/ {
             entries++
             sub(/^APPEND=/, "")
@@ -371,7 +371,17 @@ check_running_boot() {
                 if ($i ~ /^root=/) { roots++; arg=$i }
         }
         END { exit !(entries == 1 && roots == 1 && arg == expected) }
-    ' /boot/uEnv.txt || die '启动配置指向其他系统分区，请先确认启动状态'
+    ' "$1"
+}
+
+check_running_boot() {
+    local uuid
+    [[ ! -e "$stage/boot-backup/pending" ]] ||
+        die '上次启动文件处理尚未完成核验。请保持设备运行，通过 SSH 检查升级日志。'
+    uuid=$(lsblk -dn -o UUID "$root") || die '无法读取当前系统分区的 UUID'
+    [[ -n "$uuid" && -s /boot/zImage && -s /boot/uInitrd && -s /boot/uEnv.txt ]] ||
+        die '当前启动文件不完整，已停止升级'
+    valid_boot_root /boot/uEnv.txt "$uuid" || die '启动配置指向其他系统分区，请先确认启动状态'
 }
 
 install() {
@@ -477,9 +487,12 @@ EOF
     else
         cp "$stage/new-boot/u-boot.ext" "$stage/new-boot/u-boot.emmc"
     fi
-    sed -i -E "s/UUID=[^ ]+/UUID=$uuid/g" "$stage/new-boot/uEnv.txt"
-    [[ ! -f "$stage/new-boot/extlinux/extlinux.conf" ]] || sed -i -E "s/UUID=[^ ]+/UUID=$uuid/g" "$stage/new-boot/extlinux/extlinux.conf"
-    grep -q "root=UUID=$uuid" "$stage/new-boot/uEnv.txt"
+    # Only rewrite the root argument. Reject an ambiguous new boot target
+    # with the same test we apply to the running system before a switch.
+    local rewrite="s/(^APPEND=|[[:space:]])root=UUID=[^[:space:]]+/\\1root=UUID=$uuid/g"
+    sed -i -E "$rewrite" "$stage/new-boot/uEnv.txt"
+    [[ ! -f "$stage/new-boot/extlinux/extlinux.conf" ]] || sed -i -E "$rewrite" "$stage/new-boot/extlinux/extlinux.conf"
+    valid_boot_root "$stage/new-boot/uEnv.txt" "$uuid" || die '启动配置指向其他系统分区，请先确认启动状态'
     (cd "$stage/new-boot"; find . -type f -exec sha256sum {} +) >"$stage/copied-boot.sha256"
     close_image || die '镜像设备卸载失败，已停止更新启动分区'
     rm -f "$stage/settings.tar.gz" "$stage/root.shadow"

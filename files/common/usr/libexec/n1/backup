@@ -18,8 +18,8 @@ case "$1" in
         exec /usr/sbin/openwrt-backup -p
         ;;
     check|check-local)
-        [ "$1" != check-local ] || incoming=$archive
-        [ -s "$incoming" ] && [ ! -L "$incoming" ] || die "未找到有效的上传归档"
+        [ "$1" != check-local ] || incoming=${2:-$archive}
+        [ -f "$incoming" ] && [ -s "$incoming" ] && [ ! -L "$incoming" ] || die "未找到有效的上传归档"
         # Match the local list, never a policy supplied inside the archive.
         set -f
         patterns=$(sed 's/#.*//' /etc/amlogic_backup_list.conf)

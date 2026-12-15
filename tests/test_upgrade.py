@@ -283,7 +283,9 @@ unmount_loop_auto
         'etc/config/homeproxy': 'custom DNS\n',
         'etc/config/fstab': 'stale boot and root mounts\n',
         'etc/modules.d/old-module': 'old-module\n',
-        'etc/sysupgrade.conf': '/etc/modules.d/old-module\n/etc/n1-build/build.env\n/etc/rc.common\n',
+        'etc/sysupgrade.conf': '/etc/modules.d/old-module\n/etc/n1-build/build.env\n/etc/rc.common\n'
+                               './etc/rc.common\n./etc/custom-prefs\n',
+        'etc/custom-prefs': 'keep user preferences\n',
         'etc/rc.common': 'old service helper\n',
         'etc/n1-build/build.env': 'KERNEL_RELEASE=6.18.67-flippy-95+\n',
         'etc/config/extra-app': 'extra settings\n',
@@ -316,7 +318,7 @@ unmount_loop_auto
     for mode in ['clean', 'keep', 'keep-612', 'keep-package', 'keep-feed-conflict', 'keep-scan-error',
                  'package-failure', 'owner-failure', 'backup-failure',
                  'root-failure', 'fs-failure', 'boot-failure', 'boot-verify-failure', 'delete-failure',
-                 'restore-failure', 'pending-restore', 'pending-reboot', 'reboot-failure']:
+                 'restore-failure', 'pending-restore', 'pending-reboot', 'reboot-failure', 'duplicate-root']:
         shutil.rmtree(live_boot, ignore_errors=True)
         live_boot.mkdir()
         write(live_boot / 'old-boot', 'original')
@@ -332,6 +334,8 @@ unmount_loop_auto
         # Model a same-line rebuild and a 6.18 -> 6.12 switch with distinct payloads.
         kernel = '6.12.121-flippy-95+o' if mode == 'keep-612' else '6.18.68-flippy-95+'
         bootfiles['./zImage'] = kernel
+        extra = ' root=UUID=conflict' if mode == 'duplicate-root' else ''
+        bootfiles['./uEnv.txt'] = 'APPEND=root=UUID=old-root resume=UUID=other' + extra + '\n'
         rootfiles[build_env_path] = base_env + f'\nKERNEL_RELEASE={kernel}\n'
         write(image_root / build_env_path, rootfiles[build_env_path])
         reset()
@@ -462,10 +466,11 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             assert not (stage / 'boot-backup/pending').exists()
             with tarfile.open(stage / 'boot-backup/boot.tar') as boot_archive:
                 assert boot_archive.extractfile('./zImage').read() == b'running kernel'
-            assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
+            assert (live_boot / 'uEnv.txt').read_text() == 'APPEND=root=UUID=new-root-uuid resume=UUID=other\n'
             if mode.startswith('keep'):
                 assert 'cron enable' in calls
                 assert (installed / 'etc/rc.common').read_text() == 'new service helper\n'
+                assert (installed / 'etc/custom-prefs').read_text() == 'keep user preferences\n'
                 assert (installed / 'tmp/lock/procd_cron.lock').is_file()
                 assert (installed / 'etc/config/network').read_text() == 'custom network\n'
                 assert (installed / 'etc/config/homeproxy').read_text() == 'custom DNS\n'
@@ -506,6 +511,9 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
                 assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
             else:
                 assert (live_boot / 'old-boot').read_text() == 'original'
+                if mode == 'duplicate-root':
+                    assert '启动配置指向其他系统分区' in message
+                    assert not (stage/'boot-backup/pending').exists()
                 if mode in ['boot-failure', 'boot-verify-failure']:
                     assert '原启动文件已恢复并通过核验' in message
                     assert not (stage / 'boot-backup/pending').exists()

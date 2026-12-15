@@ -108,6 +108,15 @@ else: sys.exit(1)
     # A checked upload must win over an older archive found on the data partition.
     uploaded=base/'no-upload';uploaded.mkdir()
     data_partition=base/'no-mount/mmcblk2p4';data_partition.mkdir(parents=True)
+    last_good=(backup/'config.tar.gz').read_bytes()
+    for directory in (uploaded, data_partition):
+        candidate=directory/'openwrt_config.tar.gz'
+        candidate.write_bytes(b'corrupt upload')
+        r=subprocess.run(['bash','-c',runner],env={**settings,'BACKUP_NAME':candidate.name},capture_output=True)
+        assert r.returncode and not (base/'reboot').exists()
+        assert (backup/'config.tar.gz').read_bytes()==last_good and candidate.exists()
+        assert not list(backup.glob('config.tar.gz.*'))
+        candidate.unlink()
     for location, value in [(uploaded,'uploaded'),(data_partition,'stale')]:
         with tarfile.open(location/'openwrt_config.tar.gz','w:gz') as archive:
             data=value.encode();member=tarfile.TarInfo('./etc/config/network');member.size=len(data)

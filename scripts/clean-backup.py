@@ -39,8 +39,7 @@ s = s[:a] + '''    local -a paths=()
     exit 0''' + s[b:]
 old = '        tar xzf "${BACKUP_FILE}" 2>/dev/null && sync\n'
 assert s.count(old) == 1
-s = s.replace(old, '''        /usr/libexec/n1/backup check-local >/dev/null || error_msg "备份文件校验失败，未执行恢复"
-        tar xzpf "${BACKUP_FILE}" \\
+s = s.replace(old, '''        tar xzpf "${BACKUP_FILE}" \\
             --exclude='./etc/fstab' --exclude='etc/fstab' \\
             --exclude='./etc/config/fstab' --exclude='etc/config/fstab' \\
             --exclude='./etc/rc.local*' --exclude='etc/rc.local*' \\
@@ -62,10 +61,26 @@ old = '''    [ -f "/tmp/upload/${BACKUP_NAME}" ] && mv -f "/tmp/upload/${BACKUP_
     [ -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ] && mv -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ${BACKUP_FILE}
 '''
 assert s.count(old) == 1
-s = s.replace(old, '''    if [ -f "/tmp/upload/${BACKUP_NAME}" ]; then
-        mv -f "/tmp/upload/${BACKUP_NAME}" "$BACKUP_FILE" || error_msg "上传备份保存失败"
+s = s.replace(old, '''    local candidate="$BACKUP_FILE" tmp
+    if [ -f "/tmp/upload/${BACKUP_NAME}" ]; then
+        candidate="/tmp/upload/${BACKUP_NAME}"
     elif [ -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ]; then
-        mv -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" "$BACKUP_FILE" || error_msg "备份读取失败"
+        candidate="/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}"
+    fi
+    if [[ "$candidate" == "$BACKUP_FILE" ]]; then
+        /usr/libexec/n1/backup check-local >/dev/null || error_msg "备份文件校验失败，未执行恢复"
+    else
+        # Verify a private copy on the destination filesystem before the
+        # atomic rename. A bad upload must not replace the last good backup.
+        [[ ! -L "$candidate" ]] || error_msg "备份文件校验失败，未执行恢复"
+        tmp=$(mktemp "${BACKUP_FILE}.XXXXXX") || error_msg "上传备份保存失败"
+        if ! cp "$candidate" "$tmp" ||
+           ! /usr/libexec/n1/backup check-local "$tmp" >/dev/null ||
+           ! mv -f "$tmp" "$BACKUP_FILE"; then
+            rm -f "$tmp"
+            error_msg "备份文件校验失败，未执行恢复"
+        fi
+        rm -f "$candidate" || error_msg "备份读取失败"
     fi
 ''')
 old = '        sleep 3\n        reboot\n        exit 0\n'

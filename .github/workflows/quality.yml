@@ -57,7 +57,8 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] ||
              ! git diff --quiet HEAD^ HEAD -- config scripts/check-kernel.py scripts/network_deps.py \
-                   scripts/build-rootfs.sh files/common/usr/libexec/n1/packages.sh tests/test_packages_real.py \
+                   scripts/build-rootfs.sh files/common/usr/libexec/n1/packages.sh files/common/usr/libexec/n1/upgrade \
+                   tests/test_packages.py tests/test_packages_real.py tests/test_upgrade.py \
                    files/common/usr/libexec/n1/network-sync.sh tests/test_network_sync.py \
                    tests/test_network_feeds.sh tests/test_network_deps.py .github/workflows/quality.yml; then
             bash tests/test_network_feeds.sh
