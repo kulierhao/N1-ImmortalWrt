@@ -37,6 +37,7 @@ assert update['type'] == 'choice' and update['required'] == 'true'
 assert update['default'] == '正式更新' and update['options'] == ['正式更新', '修订更新']
 assert inputs['publish']['default'] == 'false'
 selector = inputs['kernel_series']
+sys.path.insert(0, str(Path('scripts').resolve()))
 resolver = runpy.run_path('scripts/resolve-upstreams.py')
 assert selector['type'] == 'choice' and selector['required'] == 'true'
 assert selector['default'] == resolver['DEFAULT_KERNEL_SERIES'] == '6.18'

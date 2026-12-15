@@ -4,6 +4,7 @@
 """Stable channel / integrity / version-matching resolver regression tests."""
 import base64
 import importlib.util
+import sys
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import hashlib
@@ -15,6 +16,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 project = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(project / 'scripts'))
+from kernel_archive import verify_inner
 spec = importlib.util.spec_from_file_location(
     "resolver", project / "scripts/resolve-upstreams.py")
 module = importlib.util.module_from_spec(spec)
@@ -185,7 +188,7 @@ with tempfile.TemporaryDirectory() as temp:
     def make(names):
         with tarfile.open(archive, "w:gz") as handle:
             for name in names:
-                info = tarfile.TarInfo(name)
+                info = tarfile.TarInfo(f'{version}/{name}')
                 info.size = 0
                 handle.addfile(info)
     version = "6.18.100"
@@ -200,7 +203,8 @@ with tempfile.TemporaryDirectory() as temp:
 
     release = version + "-flippy-96+"
     names = members(release)
-    for bad in (members(version + "-flippy-96"), members(version + "-flippy-96+other"),
+    for bad in (names + [names[0]], names + ['../stray'], names + ['other/' + names[0]],
+                names + ['./sha256sums'], members(version + "-flippy-96"), members(version + "-flippy-96+other"),
                 members("6.18.99-flippy-96+"), names + [f"boot-{version}-flippy-97+.tar.gz"],
                 [names[0], "modules-6.18.99-flippy-96+.tar.gz", *names[2:]]):
         make(bad)
@@ -217,6 +221,18 @@ with tempfile.TemporaryDirectory() as temp:
         pass
     else:
         raise AssertionError("Accepted kernel without N1 DTB")
+
+parts = {name: b'data' for name in names[:-1]}
+lines = [hashlib.sha256(data).hexdigest() + '  ' + name for name, data in parts.items()]
+verify_inner(dict(parts, sha256sums='\n'.join(lines).encode()), parts)
+for bad in (lines[:-1], lines + lines[:1], [], ['0' * 64 + '  ' + names[0]] + lines[1:]):
+    try:
+        verify_inner(dict(parts, sha256sums='\n'.join(bad).encode()), parts)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Accepted invalid inner checksums')
+
 
 def http_error(code):
     return HTTPError("https://example.invalid", code, "fixture", {}, None)

@@ -36,6 +36,8 @@ tar -tzf "$root/.factory/boot.tar.gz" >/dev/null
 python3 - "$root/.factory/rootfs.tar.gz" "$root/.factory/boot.tar.gz" "$temp/boot" "$root" "$KERNEL_RELEASE" "$project/dist/kernel-audit.json" <<'PYFACTORY'
 import hashlib,json,sys,tarfile
 from pathlib import Path
+if not __debug__:
+    raise RuntimeError("Image verification requires Python assertions")
 with tarfile.open(sys.argv[1]) as archive:
     names=set(archive.getnames())
     assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
@@ -75,7 +77,7 @@ with tarfile.open(sys.argv[1]) as archive:
     # original bytes. Also compare the factory / upgrade copy below.
     audit = json.loads(Path(sys.argv[6]).read_text())
     assert audit['kernel'] == release
-    expected = {}
+    expected = dict(audit['core']['module_sha256'])
     for group in ('wireguard', 'dae'):
         feature = audit['network'][group]
         assert not feature['issues'], feature['issues']
@@ -107,6 +109,11 @@ expected = 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb'
 boot = Path(sys.argv[3])
 assert sorted(str(p.relative_to(boot)) for p in (boot / 'dtb').rglob('*') if not p.is_dir()) == [expected], 'Unexpected BOOT device-tree files'
 with tarfile.open(sys.argv[2]) as archive:
+    required = {'zImage', 'uInitrd', expected, f'config-{release}'}
+    assert set(audit['boot_sha256']) == required
+    for name, digest in audit['boot_sha256'].items():
+        assert hashlib.sha256((boot / name).read_bytes()).hexdigest() == digest, name
+        assert hashlib.sha256(archive.extractfile('./' + name).read()).hexdigest() == digest, name
     trees = [m.name.removeprefix('./') for m in archive
              if not m.isdir() and m.name.removeprefix('./').startswith('dtb/')]
     assert trees == [expected], 'Unexpected factory device-tree files'
@@ -128,6 +135,7 @@ cmp "$project/NOTICE" "$root/usr/share/n1/NOTICE"
 [[ ! -e "$root/usr/sbin/openwrt-update-amlogic" && ! -e "$root/usr/sbin/openwrt-ddbr" ]]
 modules=(nf_flow_table nf_flow_table_inet nft_flow_offload)
 for module in "${modules[@]}"; do
+    grep -qx "CONFIG_${module^^}=y" "$temp/boot/config-$KERNEL_RELEASE" && continue
     found=$(find "$root/lib/modules/$KERNEL_RELEASE/kernel" -type f -name "$module.ko" -print -quit)
     [[ -n "$found" ]]
 done

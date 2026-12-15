@@ -15,6 +15,9 @@ from check_carbon_updater import check_carbon_updater
 from network_deps import check_defaults
 from build_metadata import read_settings
 
+if not __debug__:
+    raise RuntimeError("Rootfs verification requires Python assertions")
+
 root = Path(sys.argv[1]).absolute()
 report = Path(sys.argv[2])
 settings = read_settings(root / 'etc/n1-build/build.env')

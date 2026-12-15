@@ -77,12 +77,21 @@ with tempfile.TemporaryDirectory() as tmp:
     verify = (project/'scripts/verify-image.sh').read_text().split("<<'PYFACTORY'\n", 1)[1].split('\nPYFACTORY', 1)[0]
     audit = Path(tmp) / 'kernel-audit.json'
     digest = hashlib.sha256(b'vermagic=test SMP').hexdigest()
-    audit.write_text(json.dumps({'kernel': 'test', 'network': {
+    boot_hashes = {str(p.relative_to(boot)): hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in boot.rglob('*') if p.is_file()}
+    audit.write_text(json.dumps({'kernel': 'test', 'boot_sha256': boot_hashes,
+                                'core': {'module_sha256': {'dummy.ko': digest}}, 'network': {
         'wireguard': {'issues': [], 'module_sha256': {'wireguard.ko': digest}},
         'dae': {'issues': [], 'module_sha256': {'cls_bpf.ko': digest}},
     }}))
     command = [sys.executable, '-c', verify, factory/'rootfs.tar.gz', factory/'boot.tar.gz', boot, root, 'test', audit]
     subprocess.run(command, check=True)
+    for name in ('zImage', 'uInitrd', 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb'):
+        original = (boot/name).read_bytes()
+        (boot/name).write_bytes(b'wrong upstream boot file')
+        rejected = subprocess.run(command, capture_output=True, text=True)
+        assert rejected.returncode and name in rejected.stderr
+        (boot/name).write_bytes(original)
     shutdown.unlink()
     assert subprocess.run(command, capture_output=True).returncode != 0
     shutdown.symlink_to('../init.d/umount')

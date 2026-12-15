@@ -12,6 +12,11 @@ import struct
 import tarfile
 from pathlib import Path
 
+from kernel_archive import outer_files, read_payload, regular_files, verify_inner
+
+if not __debug__:
+    raise RuntimeError("Kernel verification requires Python assertions")
+
 archive, output = map(Path, sys.argv[1:3])
 pins = dict(line.split('=', 1) for line in
             (Path(__file__).resolve().parents[1] / 'config/common.env').read_text().splitlines()
@@ -21,18 +26,22 @@ if os.environ.get('N1_RESOLVED_ENV'):
                      Path(os.environ['N1_RESOLVED_ENV']).read_text().splitlines()
                      if line and not line.startswith('#')))
 version, release = pins['KERNEL_VERSION'], pins['KERNEL_RELEASE']
-assert hashlib.sha256(archive.read_bytes()).hexdigest() == pins['KERNEL_SHA256'], 'Kernel archive hash mismatch'
+if hashlib.sha256(archive.read_bytes()).hexdigest() != pins['KERNEL_SHA256']:
+    raise ValueError('Kernel archive hash mismatch')
 with tarfile.open(archive) as outer:
-    data = {Path(m.name).name: outer.extractfile(m).read()
-            for m in outer if m.isfile()}
-for line in data['sha256sums'].decode().splitlines():
-    if not line.strip():
-        continue
-    digest, name = line.split(maxsplit=1)
-    name = Path(name.lstrip('*')).name
-    assert name in data and hashlib.sha256(data[name]).hexdigest() == digest, f'Inner checksum mismatch: {name}'
+    data = {name: outer.extractfile(member).read()
+            for name, member in outer_files(outer, version).items()}
+verify_inner(data, [f'{kind}-{release}.tar.gz' for kind in ('boot', 'dtb-amlogic', 'modules')])
+boot_hashes = {}
 with tarfile.open(fileobj=io.BytesIO(data[f'boot-{release}.tar.gz'])) as boot:
-    config = boot.extractfile(f'config-{release}').read().decode()
+    files = regular_files(boot)
+    config_name = f'config-{release}'
+    raw_config = read_payload(boot, files, config_name)
+    config = raw_config.decode()
+    boot_hashes[config_name] = hashlib.sha256(raw_config).hexdigest()
+    for target, source in [('zImage', 'vmlinuz'), ('uInitrd', 'uInitrd')]:
+        raw = read_payload(boot, files, f'{source}-{release}')
+        boot_hashes[target] = hashlib.sha256(raw).hexdigest()
 config = dict(line.split('=', 1) for line in config.splitlines() if line.startswith('CONFIG_') and '=' in line)
 needed = {'CONFIG_BLK_DEV_LOOP': 'loop', 'CONFIG_NF_TABLES': 'nf_tables', 'CONFIG_NFT_TPROXY': 'nft_tproxy',
           'CONFIG_NFT_SOCKET': 'nft_socket', 'CONFIG_NFT_REDIR': 'nft_redir',
@@ -90,6 +99,11 @@ def network_audit(mods, members, feature):
             failures.append(symbol)
     if feature == 'wireguard' and flags['NET_UDP_TUNNEL'] == 'm':
         pending.append('ip6_udp_tunnel')
+    checked, hashes = module_closure(mods, members, pending, failures)
+    return {'flags': flags, 'dependencies': checked, 'module_sha256': hashes, 'issues': sorted(failures)}
+
+
+def module_closure(mods, members, pending, failures):
     index = {name.replace('-', '_'): item for name, item in members.items()}
     checked, hashes = {}, {}
     while pending:
@@ -110,36 +124,48 @@ def network_audit(mods, members, feature):
         elif dep[1]:
             checked[name] = dep[1].decode('ascii').split(',')
             pending.extend(checked[name])
-    return {'flags': flags, 'dependencies': checked, 'module_sha256': hashes, 'issues': sorted(failures)}
+    return checked, hashes
 
 
 with tarfile.open(fileobj=io.BytesIO(data[f'modules-{release}.tar.gz'])) as mods:
-    members = {Path(m.name).stem: m for m in mods if m.isfile() and m.name.endswith('.ko')}
+    members = {}
+    normalized = set()
+    for path, entry in regular_files(mods, modules=release).items():
+        if not path.startswith(release + '/'):
+            raise ValueError(f'Unexpected module directory: {path}')
+        if path.endswith('.ko'):
+            name = Path(path).stem
+            if name.replace('-', '_') in normalized:
+                raise ValueError(f'Ambiguous Flippy module: {name}')
+            normalized.add(name.replace('-', '_'))
+            members[name] = entry
     network = {key: network_audit(mods, members, key) for key in network_modules}
     for feature, audit in network.items():
         if audit['issues']:
             raise SystemExit(f"{release}: unsupported {feature} dependencies: {audit['issues']}")
+    pending = []
     for symbol, module in needed.items():
         assert config.get(symbol) in ('y', 'm'), f'Missing kernel facility: {symbol}'
         if config[symbol] == 'm':
-            assert module in members, f'Missing actual .ko: {module}'
-            payload = mods.extractfile(members[module]).read()
-            assert f'vermagic={release} '.encode() in payload, f'Wrong vermagic: {module}'
+            pending.append(module)
     # Btrfs is needed for ROOTFS, the automatic USB expansion and eMMC install.
     btrfs_mode = config.get('CONFIG_BTRFS_FS')
     assert btrfs_mode in ('y', 'm'), 'Pinned Flippy kernel lacks Btrfs support'
     if btrfs_mode == 'm':
-        assert 'btrfs' in members, 'Pinned Flippy kernel lacks btrfs.ko'
-        payload = mods.extractfile(members['btrfs']).read()
-        assert f'vermagic={release} '.encode() in payload, 'Wrong Btrfs module vermagic'
+        pending.append('btrfs')
+    issues = []
+    dependencies, core_hashes = module_closure(mods, members, pending, issues)
+    if issues:
+        raise ValueError(f'Core module dependency check failed: {issues}')
 for symbol in ['CONFIG_IP_MULTIPLE_TABLES', 'CONFIG_INET_DIAG', 'CONFIG_DEVTMPFS']:
     assert config.get(symbol) == 'y', f'Missing built-in: {symbol}'
 assert config.get('CONFIG_CPU_FREQ_GOV_SCHEDUTIL') == 'y', 'schedutil unavailable'
 
 # Inspect the actual shipped DTB, not merely a moving source branch.
 with tarfile.open(fileobj=io.BytesIO(data[f'dtb-amlogic-{release}.tar.gz'])) as dtbs:
-    entry = next(m for m in dtbs if Path(m.name).name == 'meson-gxl-s905d-phicomm-n1.dtb')
-    blob = dtbs.extractfile(entry).read()
+    dtb_name = 'meson-gxl-s905d-phicomm-n1.dtb'
+    blob = read_payload(dtbs, regular_files(dtbs), dtb_name)
+    boot_hashes['dtb/amlogic/' + dtb_name] = hashlib.sha256(blob).hexdigest()
 magic, total, off_struct, off_strings = struct.unpack_from('>4I', blob)
 assert magic == 0xd00dfeed and total <= len(blob)
 stack, props, offset = [], {}, off_struct
@@ -170,6 +196,8 @@ led = next(v for v in props.values() if v.get('label') == b'n1:white:status\0')
 assert led.get('default-state') == b'on\0', 'N1 logo is not on by default'
 result = {'kernel': release, 'sha256': pins['KERNEL_SHA256'],
           'facilities': {k: config[k] for k in [*needed, 'CONFIG_BTRFS_FS']},
+          'boot_sha256': boot_hashes,
+          'core': {'dependencies': dependencies, 'module_sha256': core_hashes},
           'network': network,
           'n1_dtb': 'verified model and default-on logo', 'runtime_tested': False}
 output.parent.mkdir(parents=True, exist_ok=True)

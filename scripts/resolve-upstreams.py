@@ -25,6 +25,8 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from kernel_archive import outer_files
+
 PROJECT = Path(__file__).resolve().parents[1]
 KERNEL_SERIES = ("6.18", "6.12")
 DEFAULT_KERNEL_SERIES = KERNEL_SERIES[0]
@@ -125,7 +127,7 @@ def select_carbon(release):
 def kernel_release(archive, version):
     # Read only archive member names. Do not extract untrusted paths to disk.
     with tarfile.open(archive, "r:gz") as handle:
-        names = {Path(m.name).name for m in handle if m.isfile()}
+        names = outer_files(handle, version)
     prefix = "boot-" + version + "-flippy-"
     releases = [
         name.removeprefix("boot-").removesuffix(".tar.gz")
