@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
-# Resolve actual stable feeds without install scripts. Only the signed UCI
-# client is run under emulation, with temporary configuration and delta paths.
+# Resolve actual stable feeds without install scripts. Signed UCI and jsonfilter
+# binaries run under emulation, with temporary configuration and delta paths.
 set -Eeuo pipefail
 source .work/resolved.env
 work=$(mktemp -d)
@@ -13,7 +13,6 @@ printf '%s  %s\n' "$IMAGEBUILDER_SHA256" "$work/imagebuilder.tar.zst" | sha256su
 tar --zstd -xf "$work/imagebuilder.tar.zst" -C "$work"
 ib="$work/${IMAGEBUILDER_NAME%.tar.zst}"
 export OPENSSL_CONF=/dev/null
-python3 tests/test_packages_real.py "$ib/staging_dir/host/bin/apk"
 arch=$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\([^"]*\)"/\1/p' "$ib/.config")
 [[ -n "$arch" ]]
 grep -v '/kmods/' "$ib/repositories" > "$work/runtime.list"
@@ -33,7 +32,8 @@ for app in luci-proto-wireguard luci-app-dae luci-app-daed; do
     echo "Checking $app without the generic kmods feed"
     "${apk[@]}" --repositories-file "$work/runtime.list" add --usermode --simulate --no-scripts "$app" || status=1
 done
-# Keep the UCI test independent of the add-on dependency check.
-"${apk[@]}" --repositories-file "$work/runtime.list" add --usermode --no-scripts uci
+# Keep target CLI tests independent of the add-on dependency check.
+"${apk[@]}" --repositories-file "$work/runtime.list" add --usermode --no-scripts uci jsonfilter
+N1_JSONFILTER_ROOT="$work/root" python3 tests/test_packages_real.py "$ib/staging_dir/host/bin/apk"
 N1_UCI_ROOT="$work/root" python3 tests/test_network_sync.py
 exit "$status"

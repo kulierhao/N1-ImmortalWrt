@@ -118,7 +118,7 @@ n1_list_extra_packages() {
 
 n1_prepare_packages() {
     local live=$1 image=$2 work=$3 size=${4:-} name file free i
-    local root=$work/prepared-root
+    local root=$work/prepared-root values
     local -a names=() versions=() pins=() requests=()
     prepared_root=''
     package_count=0
@@ -163,10 +163,14 @@ n1_prepare_packages() {
         fi
     done
     apk --root "$root" --no-network query --installed --from installed --fields name,version --format json '*' >"$work/base-packages.json"
-    mapfile -t names < <(jsonfilter -i "$work/base-packages.json" -e '@[*].name')
-    mapfile -t versions < <(jsonfilter -i "$work/base-packages.json" -e '@[*].version')
-    [[ ${#names[@]} -gt 0 && ${#names[@]} == ${#versions[@]} ]] || die '新版软件包数据库无法读取'
-    printf '%s\n' "${names[@]}" >"$work/base-installed"
+    # Process substitutions hide a parser failure after partial output.
+    jsonfilter -i "$work/base-packages.json" -e '@[*].name' >"$work/base-installed" ||
+        die '新版软件包数据库无法读取'
+    mapfile -t names <"$work/base-installed"
+    values=$(jsonfilter -i "$work/base-packages.json" -e '@[*].version') ||
+        die '新版软件包数据库无法读取'
+    mapfile -t versions <<<"$values"
+    [[ -n "$values" && ${#names[@]} -gt 0 && ${#names[@]} == ${#versions[@]} ]] || die '新版软件包数据库无法读取'
     for ((i=0; i<${#names[@]}; i++)); do pins+=("${names[i]}=${versions[i]}"); done
     cp "$root/etc/apk/world" "$work/new-world"
     # Freeze the image's packages for this transaction only. Additional apps
@@ -174,7 +178,10 @@ n1_prepare_packages() {
     printf '%s\n' "${pins[@]}" >"$root/etc/apk/world"
     apk --root "$root" --cache-dir tmp/apk-cache update || die '新版软件源不可用，已停止升级'
     apk --root "$root" --cache-dir tmp/apk-cache query --recursive --world --from system --format json --fields name "${requests[@]}" >"$work/package-plan.json" || die '额外软件与新版不兼容，已停止升级'
-    mapfile -t names < <(jsonfilter -i "$work/package-plan.json" -e '@[*].name')
+    values=$(jsonfilter -i "$work/package-plan.json" -e '@[*].name') ||
+        die '额外软件依赖清单读取失败，已停止升级'
+    [[ -n "$values" ]] || die '额外软件依赖清单为空，已停止升级'
+    mapfile -t names <<<"$values"
     for name in "${names[@]}"; do
         case "$name" in
             kernel|kmod-*)
@@ -188,7 +195,9 @@ n1_prepare_packages() {
         --cache-dir tmp/apk-cache --cache-packages --cache-predownload \
         add "${requests[@]}" || die '额外软件下载或预安装失败，原系统未切换'
     apk --root "$root" --no-network query --installed --from installed --fields status --format json '*' >"$work/package-status.json"
-    if jsonfilter -i "$work/package-status.json" -e '@[*].status[*]' | grep -q '^broken'; then
+    values=$(jsonfilter -i "$work/package-status.json" -e '@[*].status[*]') ||
+        die '预安装软件状态读取失败，已停止升级'
+    if [[ -z "$values" ]] || grep -q '^broken' <<<"$values"; then
         die '预安装软件状态异常，已停止升级'
     fi
     (cd "$root"; sha256sum -c "$image/.factory/system-files.sha256" >&2) || die '额外软件修改了固件核心文件，已停止升级'

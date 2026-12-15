@@ -88,9 +88,18 @@ print(json.dumps(result))
     apk.chmod(0o755)
     parser = binary / 'jsonfilter'
     write(parser, '''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 args=sys.argv
-values=json.load(open(args[args.index('-i')+1]))
+path=args[args.index('-i')+1]
+values=json.load(open(path))
+mode=os.environ.get('TEST_MODE','')
+if mode=='empty-plan' and path.endswith('/package-plan.json'): sys.exit(0)
+if mode=='partial-plan' and path.endswith('/package-plan.json'):
+    print('base')
+    sys.exit(2)
+if mode=='bad-status' and path.endswith('/package-status.json'):
+    print('installed')
+    sys.exit(2)
 field=args[args.index('-e')+1].split('.')[1].replace('[*]','')
 for value in values:
     item=value[field]
@@ -135,10 +144,11 @@ printf '%s\\n' "$package_count" "$prepared_root"
     assert run().returncode == 0
     conflicting_feed.unlink()
     rebuild_factory()
-    for mode in ['unavailable', 'new-kmod', 'install-failure', 'broken', 'replace-core']:
+    for mode in ['unavailable', 'new-kmod', 'install-failure', 'broken', 'replace-core',
+                 'empty-plan','partial-plan','bad-status']:
         result = run(mode)
         assert result.returncode != 0, mode
-        if mode == 'new-kmod':
+        if mode in ('new-kmod','empty-plan','partial-plan'):
             assert not any('add' in json.loads(line) for line in calls.read_text().splitlines())
     write(live / 'etc/apk/world', 'base\n')
     result = run()

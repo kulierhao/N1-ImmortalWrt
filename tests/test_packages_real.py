@@ -95,6 +95,11 @@ for item in json.load(open(args[args.index('-i')+1])):
     value=item[field]
     for result in value if isinstance(value,list) else [value]: print(result)
 ''')
+    if 'N1_JSONFILTER_ROOT' in env:
+        target_filter = next(p for p in Path(env['N1_JSONFILTER_ROOT']).rglob('jsonfilter') if p.is_file())
+        write(wrappers / 'jsonfilter', '#!/bin/sh\nexec qemu-aarch64 -L "$N1_JSONFILTER_ROOT" ' +
+              shlex.quote(str(target_filter)) + ' "$@"\n')
+        print('Testing APK migration with the ImmortalWrt jsonfilter binary.')
     (wrappers / 'jsonfilter').chmod(0o755)
     env['PATH'] = str(wrappers) + ':' + os.environ['PATH']
     result = run(['bash', '-c', '''set -Eeuo pipefail
