@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -95,7 +96,8 @@ with tempfile.TemporaryDirectory() as temporary:
     source = SOURCE.removesuffix('main "$@"\n')
     source = source.replace('536870912', '1048576').replace('2147483648', '8388608')
     mountinfo = work / 'mountinfo'
-    mountinfo.write_text('')
+    idle_mounts = '1 0 8:1 / / rw - btrfs /dev/sda1 rw\n'
+    mountinfo.write_text(idle_mounts)
     mounts_helper = work / 'mounts.sh'
     mounts_helper.write_text((PROJECT / 'files/common/usr/libexec/n1/mounts.sh').read_text().replace('/proc/self/mountinfo', str(mountinfo)))
     source = source.replace('source /usr/libexec/n1/mounts.sh', 'source "' + str(mounts_helper) + '"')
@@ -133,7 +135,8 @@ lsblk() {
     elif [[ "$*" != *MOUNTPOINTS* ]]; then echo 2147483648; fi
 }
 losetup() {
-    if [[ "$1" == --read-only && "$*" == *--partscan* ]]; then echo /dev/loop999999;
+    if [[ "$1" == -j ]]; then return 0;
+    elif [[ "$1" == --read-only && "$*" == *--partscan* ]]; then echo /dev/loop999999;
     elif [[ "$1" != -d || "$2" != /dev/loop999999 ]]; then return 90; fi
 }
 mount() {
@@ -156,22 +159,22 @@ umount() { [[ "$1" == "$stage/"* ]]; }
     rootfiles[build_env_path] = (PROJECT / 'config/common.env').read_text()
     rootfiles[preset_path] = (PROJECT / 'files/common' / preset_path).read_text()
     check_worker = '''
-layout() { lock=$stage/lock; mkdir "$lock"; }
+layout() { lock=$stage/lock; root=old-root; }
 check_software() { package_count=0; }
 '''
     for mode, address in [('clean', '192.168.2.253'), ('keep', '')]:
         reset()
-        result = run(check_worker + f'main check-worker {mode}')
+        result = run(check_worker + f'main check {mode}; wait "$!"')
         assert result.returncode == 0, result.stderr
         assert (stage / 'info').read_text().splitlines()[4] == address
     rootfiles[build_env_path] = 'FIRMWARE_VERSION=25.12.2\n'
     rootfiles[preset_path] = "set network.lan.ipaddr='192.168.2.2'\n"
     reset()
-    result = run(check_worker + 'main check-worker clean')
+    result = run(check_worker + 'main check clean; wait "$!"')
     assert result.returncode == 0, result.stderr
     assert (stage / 'info').read_text().splitlines()[4] == '192.168.2.2'
     assert run('expand_image() { return 91; }; reuse_image "$3"; close_image', checksum(upload)).returncode == 0
-    result = run(check_worker + 'expand_image() { return 91; }; main check-worker keep "$3"', checksum(upload))
+    result = run(check_worker + 'expand_image() { return 91; }; main check keep "$3"; wait "$!"', checksum(upload))
     assert result.returncode == 0, result.stderr
     assert (stage / 'check-mode').read_text().strip() == 'keep'
     result = run('lsblk() { echo 1024; }; reuse_image "$3"', checksum(upload))
@@ -186,7 +189,7 @@ check_software() { package_count=0; }
     upload.write_bytes(upload.read_bytes() + b'replacement')
     assert run('reuse_image "$3"', old_digest).returncode != 0
     reset()
-    assert run(check_worker + 'main check-worker clean').returncode == 0
+    assert run(check_worker + 'main check clean; wait "$!"').returncode == 0
     discard = 'layout() { lock=$stage/lock; }; main discard "" '
     assert run(discard + '"$3"', '0' * 64).returncode == 0
     assert (stage / 'image.img').exists(), 'Discard must match the checked firmware'
@@ -254,7 +257,7 @@ unmount_loop_auto
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ['/mnt/nested/deeper', '/mnt/space dir', '/mnt/btrfs']
     assert '/dev/sda1' in mountinfo.read_text()
-    mountinfo.write_text('')
+    mountinfo.write_text(idle_mounts)
 
     live_boot = work / 'live-boot'
     oldroot = work / 'old-root'
@@ -489,7 +492,7 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         else:
             assert result.returncode != 0, mode
             assert 'reboot' not in calls
-            retry = run('layout() { :; }; main status')
+            retry = run('layout() { lock=$stage/lock; }; main status')
             message = (stage / 'error').read_text().strip()
             assert retry.stdout.splitlines() == ['failed', 'N1_ERROR: ' + message], retry.stdout
             assert 'tar:' not in retry.stdout
@@ -510,16 +513,108 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
                     assert (stage / 'boot-backup/pending').is_file()
         shutil.rmtree(stage / 'lock', ignore_errors=True)
 
+    # Exercise the actual async entry points. No device setup or host mounts.
+    job = r'''
+layout() { root=old-root; lock=$stage/lock; }
+check_image() { echo checked >"$stage/state"; }
+install() { echo done >"$stage/state"; }
+'''
+    def job_run(script):
+        return run(job + script, 'b' * 64)
+
+    for action in ('check', 'start'):
+        write(stage / 'image-cache', 'b' * 64 + '\n')
+        write(stage / 'state', 'checked\n')
+        write(stage / 'check-mode', 'keep\n')
+        result = job_run(r'''
+layout() {
+    lock=$stage/lock
+    root=old-root
+    if [[ -n "${worker_error:-}" ]]; then die 'worker layout failure'; fi
+}
+main ''' + action + ' keep "$3"; wait "$!"')
+        assert result.returncode != 0, action
+        assert (stage / 'state').read_text().strip() == 'failed', (stage/'upgrade.log').read_text()
+        assert 'worker layout failure' in (stage / 'error').read_text()
+        assert not (stage/'lock').exists()
+        assert job_run('main check keep; wait "$!"').returncode == 0
+    log = stage/'upgrade.log'
+    log.unlink()
+    log.mkdir()
+    assert job_run('main check keep').returncode != 0
+    assert (stage/'state').read_text().strip() == 'failed'
+    log.rmdir()
+    for signal in ['TERM','KILL']:
+        result=job_run('check_image() { kill -' + signal + ' "$BASHPID"; }; main check keep; wait "$!"')
+        assert result.returncode, signal
+        assert job_run('main status').stdout.splitlines()[0] == 'failed', signal
+        assert (stage/'state').read_text().strip() == 'failed'
+        assert job_run('main check keep; wait "$!"').returncode == 0
+    # Parent has exited. The child must still exclude a second caller.
+    ready, resume = stage/'ready', stage/'resume'
+    result=job_run(r'''
+check_image() {
+    touch "$stage/ready"
+    for i in {1..300}; do
+        if [[ -e "$stage/resume" ]]; then echo checked >"$stage/state"; return; fi
+        command sleep 0.05
+    done
+    exit 1
+}
+main check keep
+''')
+    assert result.returncode == 0, result.stderr
+    try:
+        for i in range(200):
+            if ready.exists(): break
+            time.sleep(0.02)
+        assert ready.exists(), log.read_text()
+        assert job_run('main status').stdout.startswith('checking\n')
+        assert job_run('main check keep').returncode != 0
+        assert job_run('main discard keep "$3"').returncode != 0
+        assert (stage/'state').read_text().strip() == 'checking'
+    finally:
+        resume.touch()
+    for i in range(200):
+        if job_run('main status').stdout.startswith('checked\n'): break
+        time.sleep(0.02)
+    else: raise AssertionError(log.read_text())
+
+    # Unknown safety stops and untracked mounts/loop references are never
+    # cleared by retries, even after the original task has disappeared.
+    lock=stage/'lock'
+    lock.mkdir()
+    assert job_run('main check keep').returncode and lock.is_dir()
+    lock.rmdir()
+    for problem in ('nested', 'attached', 'query-failed'):
+        backing=stage/'image.img'
+        backing.write_bytes(b'keep')
+        scratch=stage/'prepared-root/marker'
+        write(scratch,'preserved')
+        pre=''
+        if problem=='nested':
+            mountinfo.write_text(idle_mounts+f'10 1 0:3 / {scratch.parent}/mnt rw - btrfs /dev/test rw\n')
+        elif problem=='attached':
+            pre='losetup() { echo attached; }; '
+        else:
+            pre='losetup() { return 1; }; '
+        assert job_run(pre+'main check keep').returncode != 0
+        assert lock.is_dir() and backing.read_bytes()==b'keep' and scratch.exists()
+        assert job_run('main status').returncode == 0 and lock.exists()
+        mountinfo.write_text(idle_mounts)
+        lock.rmdir()
+    print('Upgrade workers: startup, layout, TERM/KILL, active lock, mounted scratch and loop safety passed.')
+
     # Failed workers must clean temporary files, while preserving BOOT recovery.
     write(stage / 'image.img', 'temporary disk image')
     write(stage / 'prepared-root/scratch', 'temporary packages')
     write(stage / 'new-boot/scratch', 'temporary boot files')
     write(stage / 'boot-backup/boot.tar', 'recovery backup')
-    (stage / 'lock').mkdir(exist_ok=True)
     cleanup = subprocess.run(['bash', '-c', '''
 source "$1"
 stage=$2
 lock=$stage/lock
+losetup() { [[ "$1" == -j ]]; }
 trap finish EXIT
 exit 19
 ''', 'test', str(helper), str(stage)], capture_output=True, text=True)
@@ -531,7 +626,6 @@ exit 19
 
     # Detach failure must keep the backing image and lock to block unsafe retry.
     write(stage / 'image.img', 'still attached')
-    (stage / 'lock').mkdir(exist_ok=True)
     unsafe = subprocess.run(['bash', '-c', '''
 source "$1"
 stage=$2

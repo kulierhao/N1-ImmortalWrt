@@ -525,46 +525,119 @@ record_failure() {
     printf '%s，请通过 SSH 查看升级日志。\n' "$reason" >"$stage/error"
 }
 
+# The front end and its background child share one open file description.
+# A separate directory is a persistent safety stop, never a PID/timeout lease.
+stage_idle() {
+    local loops
+    [[ -d "$stage" && ! -L "$stage" ]] || return 1
+    awk -v base="$stage" '
+        $5 == base || index($5, base "/") == 1 { busy=1 }
+        END { exit (NR == 0 || busy) }
+    ' /proc/self/mountinfo || return 1
+    [[ ! -L "$stage/image.img" ]] || return 1
+    if [[ -e "$stage/image.img" ]]; then
+        loops=$(losetup -j "$stage/image.img") || return 1
+        [[ -z "$loops" ]] || return 1
+    fi
+}
+
+hold_upgrade() {
+    mkdir -p "$lock" || return 1
+    echo '升级挂载或临时文件清理失败，已锁定升级入口，请先检查共享分区' >&2
+}
+
 finish() {
     local result=$? cleanup_ok=1
     trap - EXIT
+    trap '' HUP INT TERM
     set +e
+    # Never clean a replacement directory behind a lost or remounted p4.
+    if [[ -n "${stage_id:-}" && "$(stat -c '%d:%i' "$stage")" != "$stage_id" ]]; then
+        hold_upgrade
+        exit 1
+    fi
     if [[ "$root_mounted" == 1 ]]; then
         umount "$stage/new-root" || cleanup_ok=0
     fi
-    # Never erase the backing file of a loop device that might still be mounted.
-    if close_image; then
+    close_image || cleanup_ok=0
+    # Also catch an interrupted mount/losetup before its shell variable was set.
+    stage_idle || cleanup_ok=0
+    if [[ $cleanup_ok == 1 ]]; then
         if [[ $result != 0 || ${retain_image:-0} != 1 ]]; then
             rm -f -- "$stage/image.img" "$stage/image-cache" || cleanup_ok=0
         fi
-    else
-        cleanup_ok=0
+        rm -rf -- "$stage/prepared-root" "$stage/new-boot" || cleanup_ok=0
+        rm -f -- "$stage/settings.tar.gz" "$stage/root.shadow" "$stage/settings.scan" || cleanup_ok=0
     fi
-    rm -rf -- "$stage/prepared-root" "$stage/new-boot" || cleanup_ok=0
-    rm -f -- "$stage/settings.tar.gz" "$stage/root.shadow" "$stage/settings.scan" || cleanup_ok=0
+    if [[ $cleanup_ok != 1 ]]; then
+        hold_upgrade
+        if [[ $result == 0 && $(cat "$stage/state") != done ]]; then
+            echo '升级临时文件清理失败，请通过 SSH 查看升级日志。' >"$stage/error"
+            result=1
+        fi
+    fi
     if [[ $result != 0 ]]; then
         record_failure
         echo failed >"$stage/state"
-    elif [[ $cleanup_ok != 1 && $(cat "$stage/state") != done ]]; then
-        echo '升级临时文件清理失败，请通过 SSH 查看升级日志。' >"$stage/error"
-        echo failed >"$stage/state"
-    fi
-    if [[ $cleanup_ok == 1 ]]; then
-        rmdir "$lock" 2>/dev/null
-    else
-        echo '升级挂载或临时文件清理失败，已锁定升级入口，请先检查共享分区' >&2
-        [[ $result != 0 ]] || result=1
     fi
     exit "$result"
 }
 
+check_image() {
+    local keep=$1 expected=$2
+    if [[ -n "$expected" ]]; then
+        reuse_image "$expected"
+    else
+        inspect
+    fi
+    check_software "$keep"
+    local default_ip=''
+    if [[ "$keep" == clean ]]; then
+        # Older images declared this address directly in their preset.
+        default_ip=$(tar --occurrence=1 -xOzf "$payload/rootfs.tar.gz" \
+            etc/n1-build/build.env etc/uci-defaults/zz-spadesv-n1 2>/dev/null |
+            sed -nE -e 's/^N1_DEFAULT_LAN_IP=([0-9.]+)$/\1/p' \
+                -e "s/^set network\.lan\.ipaddr='([0-9.]+)'$/\1/p" |
+            awk 'NR == 1' || true)
+    fi
+    printf '%s\n' "$version" "$commit" "$digest" "$package_count" "$default_ip" >"$stage/info"
+    printf '%s\n' "$keep" >"$stage/check-mode"
+    close_image || die '镜像设备卸载失败'
+    retain_image=1
+    echo checked >"$stage/state"
+}
+
+run_worker() {
+    trap '' HUP
+    trap finish EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    worker_error=$stage/error
+    # The validated parent paths and cleanup trap are already in place.
+    # Recheck the layout without replacing the parent's cleanup targets.
+    local old_root=$root old_stage=$stage
+    (layout "$1"; [[ "$root" == "$old_root" && "$stage" == "$old_stage" &&
+        "$(stat -c '%d:%i' "$stage")" == "$stage_id" ]])
+    rm -rf "$stage/prepared-root"
+    if [[ "$1" == check ]]; then
+        check_image "$2" "$3"
+    else
+        install "$2" "$3"
+    fi
+}
+
 main() {
-    local action=${1:-} keep=${2:-} expected=${3:-}
+    local action=${1:-} keep=${2:-} expected=${3:-} state
     layout "$action"
+    exec 9>>"$lock.guard"
+    if [[ "$action" != status ]]; then
+        flock -n 9 || die '已有升级任务，请等待或检查日志'
+        [[ ! -e "$lock" && ! -L "$lock" ]] || die '已有升级任务，请等待或检查日志'
+        stage_id=$(stat -c '%d:%i' "$stage")
+        stage_idle || { hold_upgrade; exit 1; }
+    fi
     case "$action" in
         prepare)
-            mkdir "$lock" 2>/dev/null || die '已有升级任务，请等待或检查日志'
-            trap 'rmdir "$lock"' EXIT
             check_running_boot
             rm -f "$stage/image.img" "$stage/image-cache"
             echo idle >"$stage/state"
@@ -573,72 +646,45 @@ main() {
             ;;
         discard)
             [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die '固件校验值无效'
-            mkdir "$lock" 2>/dev/null || die '已有升级任务'
-            trap 'rmdir "$lock"' EXIT
             if [[ $(cat "$stage/state") == checked && $(sed -n '1p' "$stage/image-cache") == "$expected" ]]; then
                 rm -f "$upload" "$stage/image.img" "$stage/image-cache"
                 echo idle >"$stage/state"
             fi
             ;;
-        check)
+        check|start)
             [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
-            mkdir "$lock" 2>/dev/null || die '已有升级任务'
+            state=checking
+            if [[ "$action" == start ]]; then
+                [[ "$expected" =~ ^[0-9a-f]{64}$ && $(sed -n '1p' "$stage/image-cache") == "$expected" &&
+                   $(cat "$stage/state") == checked && $(cat "$stage/check-mode") == "$keep" ]] ||
+                    die '请先上传并校验固件'
+                state=running
+            fi
+            # Open the log synchronously. Fork the shell with fd 9 already
+            # locked, without a second exec or a gap in lock ownership.
+            trap 'echo failed >"$stage/state"' EXIT
             rm -f "$stage/error"
+            exec 8>"$stage/upgrade.log"
             printf '%s\n' validating >"$stage/phase"
-            echo checking >"$stage/state"
-            (trap '' HUP; exec "$0" check-worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
-            echo '正在校验'
-            ;;
-        check-worker)
-            trap finish EXIT
-            worker_error=$stage/error
-            rm -rf "$stage/prepared-root"
-            if [[ -n "$expected" ]]; then
-                reuse_image "$expected"
-            else
-                inspect
-            fi
-            check_software "$keep"
-            local default_ip=''
-            if [[ "$keep" == clean ]]; then
-                # Older images declared this address directly in their preset.
-                default_ip=$(tar --occurrence=1 -xOzf "$payload/rootfs.tar.gz" \
-                    etc/n1-build/build.env etc/uci-defaults/zz-spadesv-n1 2>/dev/null |
-                    sed -nE -e 's/^N1_DEFAULT_LAN_IP=([0-9.]+)$/\1/p' \
-                        -e "s/^set network\.lan\.ipaddr='([0-9.]+)'$/\1/p" |
-                    awk 'NR == 1' || true)
-            fi
-            printf '%s\n' "$version" "$commit" "$digest" "$package_count" "$default_ip" >"$stage/info"
-            printf '%s\n' "$keep" >"$stage/check-mode"
-            close_image || die '镜像设备卸载失败'
-            retain_image=1
-            echo checked >"$stage/state"
-            ;;
-        start)
-            [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
-            mkdir "$lock" 2>/dev/null || die '已有升级任务'
-            if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || $(sed -n '1p' "$stage/image-cache") != "$expected" ||
-                  $(cat "$stage/state") != checked || $(cat "$stage/check-mode") != "$keep" ]]; then
-                rmdir "$lock"
-                die '请先上传并校验固件'
-            fi
-            rm -f "$stage/error"
-            printf '%s\n' validating >"$stage/phase"
-            echo running >"$stage/state"
-            (trap '' HUP; exec "$0" worker "$keep" "$expected") >"$stage/upgrade.log" 2>&1 </dev/null &
-            echo '已开始升级'
-            ;;
-        worker)
-            trap finish EXIT
-            worker_error=$stage/error
-            rm -rf "$stage/prepared-root"
-            install "$keep" "$expected"
+            echo "$state" >"$stage/state"
+            run_worker "$action" "$keep" "$expected" >&8 2>&1 </dev/null &
+            trap - EXIT
+            if [[ "$action" == check ]]; then echo '正在校验'; else echo '已开始升级'; fi
             ;;
         status)
-            local state
             state=$(cat "$stage/state" 2>/dev/null || echo idle)
-            if [[ "$state" == checked && -d "$lock" ]]; then
-                state=checking
+            if [[ "$state" == checking || "$state" == running || "$state" == checked ]]; then
+                if flock -n 9; then
+                    # SIGKILL cannot run EXIT. Only report an orphan after
+                    # acquiring the same lock and re-reading its state.
+                    state=$(cat "$stage/state")
+                    if [[ "$state" == checking || "$state" == running ]]; then
+                        state=failed
+                        echo failed >"$stage/state"
+                    fi
+                elif [[ "$state" == checked ]]; then
+                    state=checking
+                fi
             fi
             echo "$state"
             case "$state" in
