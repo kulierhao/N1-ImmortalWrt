@@ -13,14 +13,33 @@ subnets=''
 device=''
 network_get_subnets subnets lan || true
 network_get_device device lan || true
-changed=0
+state=/var/lock/n1-network.subnets
+delta=''
+trap 'if [ -n "$delta" ]; then rm -rf -- "$delta"; fi' EXIT
+# -t isolates our writes but libuci also reads the default delta directory.
+# Never commit or revert another caller's staged firewall edits.
+check_pending() {
+    local pending
+    if ! pending=$(uci changes firewall) || [ -n "$pending" ]; then
+        rm -f "$state"
+        logger -t n1-network 'Firewall changes pending or unavailable, deferring LAN sync'
+        return 1
+    fi
+}
+# Never restore factory IP, gateway, DNS or user-selected offloading settings.
+if [ -n "$device" ]; then
+    sysctl -w "net.ipv4.conf.$device.send_redirects=0" >/dev/null 2>&1 ||
+        logger -t n1-network "Interface no longer available: $device"
+fi
+check_pending
 set_field() {
     [ "$(uci -q get "$rule.$1" || true)" != "$2" ] || return 0
-    # A scalar set replaces a legacy list without leaving delete/add deltas.
-    uci set "$rule.$1=$2"
-    changed=1
+    if [ -z "$delta" ]; then
+        rm -f "$state"
+        delta=$(mktemp -d /var/lock/n1-network.XXXXXX)
+    fi
+    uci -t "$delta" set "$rule.$1=$2"
 }
-state=/var/lock/n1-network.subnets
 previous="$(cat "$state" 2>/dev/null || true)"
 if [ -n "$subnets" ]; then
     # fw4 NAT fields are scalars. A logical network reference expands to all
@@ -31,19 +50,14 @@ if [ -n "$subnets" ]; then
 else
     set_field enabled 0
 fi
-# Never restore factory IP, gateway, DNS or user-selected offloading settings.
-if [ -n "$device" ]; then
-    sysctl -w "net.ipv4.conf.$device.send_redirects=0" >/dev/null 2>&1 ||
-        logger -t n1-network "Interface no longer available: $device"
-fi
-if [ "$changed" = 1 ]; then
-    uci commit firewall
-    # A failed reload must be retried even if the subnet stayed the same.
-    rm -f "$state"
+if [ -n "$delta" ]; then
+    check_pending
+    uci -t "$delta" commit firewall
 fi
 # Reload after address changes even when the scalar network reference is
 # unchanged. Record only a successfully loaded configuration.
 if [ ! -f "$state" ] || [ "$previous" != "$subnets" ]; then
+    rm -f "$state"
     /etc/init.d/firewall reload
     if [ -n "$subnets" ]; then
         name="$(uci -q get "$rule.name" || printf '%s' 'N1 single-port IPv4 return path')"
@@ -52,5 +66,6 @@ if [ ! -f "$state" ] || [ "$previous" != "$subnets" ]; then
             exit 1
         fi
     fi
-    printf '%s\n' "$subnets" > "$state"
+    printf '%s\n' "$subnets" > "$state.new"
+    mv -f "$state.new" "$state"
 fi

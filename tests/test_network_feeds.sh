@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
-# Resolve the actual stable feeds in an isolated APK database. No target code
-# or install scripts run. Simulate each add-on with the kmod feed disabled.
+# Resolve actual stable feeds without install scripts. Only the signed UCI
+# client is run under emulation, with temporary configuration and delta paths.
 set -Eeuo pipefail
 source .work/resolved.env
 work=$(mktemp -d)
@@ -33,4 +33,7 @@ for app in luci-proto-wireguard luci-app-dae luci-app-daed; do
     echo "Checking $app without the generic kmods feed"
     "${apk[@]}" --repositories-file "$work/runtime.list" add --usermode --simulate --no-scripts "$app" || status=1
 done
+# Keep the UCI test independent of the add-on dependency check.
+"${apk[@]}" --repositories-file "$work/runtime.list" add --usermode --no-scripts uci
+N1_UCI_ROOT="$work/root" python3 tests/test_network_sync.py
 exit "$status"

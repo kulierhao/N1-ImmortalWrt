@@ -40,13 +40,41 @@ if value: print(name+'='+shlex.quote(value))
 import json, os, shlex, sys
 from pathlib import Path
 p=Path(os.environ['TEST_STATE']); state=json.loads(p.read_text())
-a=[x for x in sys.argv[1:] if x!='-q']; op=a[0]
+a=[x for x in sys.argv[1:] if x!='-q']
+private=None
+if a[0]=='-t':
+    private=Path(a[1])/'firewall'
+    a=a[2:]
+op=a[0]
+mode=os.environ.get('TEST_FAILURE')
+pending=p.parent/'pending'
+if op=='changes':
+    if mode=='read': sys.exit(1)
+    if pending.exists(): print(pending.read_text())
+    sys.exit(0)
 if op in ('set', 'delete', 'commit') and a[1].startswith('firewall'):
     with (p.parent/'writes').open('a') as log: print(op, a[1], file=log)
 if op=='show':
     for name, value in sorted(state.items()):
         if name == a[1] or name.startswith(a[1]+'.'):
             print(name+'='+str(value))
+    sys.exit(0)
+if private:
+    delta=json.loads(private.read_text()) if private.exists() else {}
+    if op=='set':
+        key, value=a[1].split('=',1)
+        if mode=='set' and delta: sys.exit(1)
+        delta[key]=value
+        private.write_text(json.dumps(delta))
+        if mode=='concurrent': pending.write_text('firewall.lan.input=DROP')
+    elif op=='commit':
+        assert not pending.exists()
+        if mode=='commit': sys.exit(1)
+        private.unlink()
+        if mode=='flush': sys.exit(1)
+        state.update(delta)
+        p.write_text(json.dumps(state))
+    else: sys.exit(1)
     sys.exit(0)
 if op=='commit': sys.exit(0)
 if op=='batch':
@@ -123,6 +151,31 @@ p.write_text(json.dumps(state))
     subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
     assert reloads.read_text()==before+'reload\n'
     assert json.loads(state.read_text())['firewall.n1_bypass_snat.src_ip']=='lan'
+    cache = base/'locks/n1-network.subnets'
+    pending = base/'pending'
+    for failure in ('set', 'commit', 'flush', 'read', 'pending', 'concurrent'):
+        data=json.loads(state.read_text())
+        data['firewall.n1_bypass_snat.enabled']='0'
+        data['firewall.n1_bypass_snat.src_ip']='stale'
+        data['firewall.user.note']='untouched'
+        state.write_text(json.dumps(data))
+        if failure=='pending': pending.write_text('firewall.lan.input=DROP')
+        assert cache.is_file()
+        before=reloads.read_text()
+        run_env={**env,'TEST_SUBNETS':addresses}
+        failed=subprocess.run(['sh',str(runner)], env={**run_env, 'TEST_FAILURE':failure})
+        assert failed.returncode and not cache.exists(), failure
+        assert not list((base/'locks').glob('n1-network.??????'))
+        assert json.loads(state.read_text())==data and reloads.read_text()==before, failure
+        if failure in ('pending','concurrent'):
+            assert pending.read_text()=='firewall.lan.input=DROP'
+            pending.unlink()  # The other UCI caller has finished.
+        subprocess.run(['sh',str(runner)],env=run_env,check=True)
+        data['firewall.n1_bypass_snat.enabled']='1'
+        data['firewall.n1_bypass_snat.src_ip']='lan'
+        assert json.loads(state.read_text())==data and cache.read_text().strip()==addresses
+        assert reloads.read_text()==before+'reload\n'
+    print('UCI failed writes, commits before/after delta flush, pending edits and unchanged-subnet retry passed.')
     tool('sysctl', '#!/bin/sh\nexit 1\n')
     tool('logger', '#!/bin/sh\nexit 0\n')
     subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':''},check=True)
@@ -131,9 +184,42 @@ p.write_text(json.dumps(state))
     assert all(worker.wait()==0 for worker in workers)
     assert json.loads(state.read_text())['firewall.n1_bypass_snat.src_ip']=='lan'
     # A successful reload which omitted the managed rule is still a failure.
-    saved=(base/'locks/n1-network.subnets').read_text()
+    assert cache.exists()
     nft.write_text('#!/bin/sh\necho "unrelated rule"\n')
     failed=subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':'192.168.50.2/24'},capture_output=True)
     assert failed.returncode!=0
-    assert (base/'locks/n1-network.subnets').read_text()==saved
+    assert not cache.exists()
+
+    if os.environ.get('N1_UCI_ROOT'):
+        # Point the real target UCI at a private config and a second caller's
+        # delta directory. All other commands still use the isolated stubs.
+        conf=base/'config'
+        conf.mkdir()
+        other=base/'other'
+        other.mkdir()
+        firewall=conf/'firewall'
+        original="config nat 'n1_bypass_snat'\n option enabled '0'\nconfig rule 'other'\n option name 'keep'\n"
+        firewall.write_text(original)
+        tool('nft', '#!/bin/sh\necho "N1 single-port IPv4 return path"\n')
+        tool('uci', '''#!/bin/sh
+if [ "$1" = -t ] && [ "$3" = commit ] && [ "$FAIL_COMMIT" = 1 ]; then exit 1; fi
+exec qemu-aarch64 -L "$N1_UCI_ROOT" "$N1_UCI_ROOT/sbin/uci" -c "$CONF" -C "$CONF/empty" -t "$OTHER" "$@"
+''')
+        target={**env,'CONF':str(conf),'OTHER':str(other),'TEST_SUBNETS':addresses}
+        def uci(*args):
+            return subprocess.check_output(['uci',*args],env=target,text=True).strip()
+        cache.write_text(addresses+'\n')
+        result=subprocess.run(['sh',str(runner)],env={**target,'FAIL_COMMIT':'1'})
+        assert result.returncode and not cache.exists() and firewall.read_text()==original
+        assert not uci('changes','firewall')
+        uci('set','firewall.other.name=unsaved')
+        pending_change=uci('changes','firewall')
+        assert pending_change and subprocess.run(['sh',str(runner)],env=target).returncode
+        assert firewall.read_text()==original and uci('changes','firewall')==pending_change
+        uci('revert','firewall.other.name')
+        subprocess.run(['sh',str(runner)],env=target,check=True)
+        assert uci('get','firewall.n1_bypass_snat.enabled')=='1'
+        assert uci('get','firewall.other.name')=='keep' and not uci('changes','firewall')
+        assert cache.read_text().strip()==addresses
+        print('Real ImmortalWrt UCI: isolated commit retry and preservation of unrelated edits passed.')
 print('First-boot LAN default, later address edits, routing changes and interface-down checks passed.')
