@@ -88,6 +88,13 @@ anchor = 'echo "Root disk name: ${DISK_NAME}"'
 assert s.count(anchor) == 1, 'Unknown first-run disk detection'
 s = s.replace(anchor, '''# N1 USB expansion guard
 [[ "$ROOT_PTNAME" == sd[a-z]2 && "$ROOT_PTNAME" == "${DISK_NAME}2" ]] || n1_expand_fail
+# A previous attempt may already have created data partitions. Remove
+# only packit's automatic call and keep both the script and user edits.
+if [[ -d /sys/class/block/$DISK_NAME/${DISK_NAME}3 ||
+      -d /sys/class/block/$DISK_NAME/${DISK_NAME}4 ]]; then
+    sed -i '\\|^/etc/first_run[.]sh >/root/first_run[.]log 2>&1$|d' /etc/rc.local
+    n1_expand_fail
+fi
 parts=(/sys/class/block/"$DISK_NAME"/"$DISK_NAME"[0-9]*)
 [[ ${#parts[@]} == 2 && -d "/sys/class/block/$DISK_NAME/${DISK_NAME}1" &&
    -d "/sys/class/block/$DISK_NAME/${DISK_NAME}2" ]] || n1_expand_fail

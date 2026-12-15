@@ -132,6 +132,7 @@ tree="$work/rootfs-audit"
 [[ ! -e "$tree" ]] || { echo "Fresh work directory required: $tree exists" >&2; exit 1; }
 mkdir -p "$tree"
 tar -xzpf "${roots[0]}" -C "$tree"
+python3 "$project/scripts/rootfs_attributes.py" "${roots[0]}" "$tree" "$output/rootfs-attributes.json"
 
 # Keep optional VPN and traffic-control drivers available for kernel requests
 # without adding them to the default boot workload.

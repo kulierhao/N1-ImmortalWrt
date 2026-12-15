@@ -295,7 +295,7 @@ preserve() {
     while IFS= read -r -d '' file; do
         file=${file#/}
         case "$file" in
-            etc/config/fstab|etc/fstab|etc/rc.local*|etc/n1-build*|etc/apk/world|etc/apk/arch|\
+            etc/config/fstab|etc/fstab|etc/rc.common|etc/rc.local*|etc/n1-build*|etc/apk/world|etc/apk/arch|\
             etc/apk/config|etc/apk/repositories.d/distfeeds.list|etc/passwd|etc/group|etc/shadow|\
             etc/banner|etc/profile*|etc/inittab|etc/init.d*|etc/rc.d*|etc/uci-defaults*|etc/hotplug.d*|\
             etc/modules*|etc/modprobe.d*|bin*|sbin*|lib*|usr/bin*|usr/sbin*|usr/libexec/n1*|\

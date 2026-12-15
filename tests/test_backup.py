@@ -18,6 +18,10 @@ with tempfile.TemporaryDirectory() as temp:
     helper = base / "backup"
     source = script.replace("incoming=/tmp/n1-config.tar.gz", f"incoming={upload}")
     source = source.replace('[ "$(id -u)" -eq 0 ]', '[ 0 -eq 0 ]')
+    rules = base / 'backup.list'
+    defaults = (project / 'files/common/etc/amlogic_backup_list.conf').read_text()
+    rules.write_text(defaults)
+    source = source.replace('/etc/amlogic_backup_list.conf', str(rules))
     helper.write_text(source)
     helper.chmod(0o755)
 
@@ -39,6 +43,18 @@ with tempfile.TemporaryDirectory() as temp:
 
     archive("./etc/config/network")
     check(True)
+    for name in ('etc/config/', './etc/ssh/ssh_host_rsa_key', 'etc/homeproxy/certs/a.pem'):
+        archive(name, tarfile.DIRTYPE if name.endswith('/') else tarfile.REGTYPE)
+        check(True)
+    for name in ('..', './etc/config/../shadow', 'etc/config//invalid', 'etc/config/./invalid',
+                 './etc/rc.common', './etc/config-old/test', 'opt/example/prefs', 'boot/zImage'):
+        archive(name)
+        check(False)
+    rules.write_text(defaults + '\n./opt/example/ # local addition\n')
+    archive('opt/example/prefs')
+    check(True)
+    archive('opt/other/prefs')
+    check(False)
     archive("../escape")
     check(False)
     archive("/etc/config/network")

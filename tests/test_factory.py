@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -31,6 +32,31 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in files:
         p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b'factory fixture')
     (root/'etc/shadow').write_text('root::0:0:99999:7:::\n')
+    audit = runpy.run_path(str(project/'scripts/rootfs_attributes.py'))['audit']
+    original = Path(tmp)/'original.tar.gz'
+    report = Path(tmp)/'attributes.json'
+    with tarfile.open(original, 'w:gz') as archive:
+        for name in ('etc/shadow','etc/rc.common','etc/init.d/umount',
+                     'usr/libexec/n1/upgrade','usr/libexec/n1/backup'):
+            archive.add(root/name, arcname='./'+name)
+        member = tarfile.TarInfo('./usr/bin/special')
+        member.uid = 37
+        member.pax_headers = {'SCHILY.xattr.security.capability': 'private',
+                              'SCHILY.acl.access': 'private'}
+        archive.addfile(member)
+    audit(original, root, report)
+    special = json.loads(report.read_text())['special_entries'][-1]
+    assert special['uid'] == 37 and len(special['attributes']) == 2
+    assert 'private' not in report.read_text()
+    old = (root/'etc/shadow').stat().st_mode & 0o7777
+    (root/'etc/shadow').chmod(old ^ 0o040)
+    try:
+        audit(original, root, report)
+    except ValueError as error:
+        assert 'etc/shadow' in str(error)
+    else:
+        raise AssertionError('Changed permissions went unnoticed')
+    (root/'etc/shadow').chmod(old)
     # Exercise both built-ins and loadable modules using the image verifier below.
     (boot/'config-test').write_text(
         'CONFIG_NETFILTER_NETLINK=y\nCONFIG_NETFILTER_NETLINK_QUEUE=y\nCONFIG_NFT_QUEUE=y\n'

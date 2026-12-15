@@ -79,17 +79,25 @@ else: sys.exit(1)
     restore=restore.replace('        cd /', '        cd "$LIVE"')
     restore=restore.replace('/tmp/upload/',str(base/'no-upload')+'/')
     restore=restore.replace('/mnt/',str(base/'no-mount')+'/')
-    for name in ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','etc/n1-build/build-revision']:
+    protected = ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','etc/n1-build/build-revision',
+                 'etc/rc.common','etc/rc.d/K90umount','boot/zImage']
+    rules = base/'restore.list'
+    rules.write_text('./etc/config/ ./usr/bin/old ' + ' '.join(protected))
+    checker = (project/'files/common/usr/libexec/n1/backup').read_text()
+    checker = checker.replace('/.reserved/openwrt_config.tar.gz', str(backup/'config.tar.gz'))
+    tool('backup-check', checker.replace('/etc/amlogic_backup_list.conf', str(rules)))
+    restore=restore.replace('/usr/libexec/n1/backup',str(tools/'backup-check'))
+    for name in protected:
         p=live/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('new system')
     with tarfile.open(backup/'config.tar.gz','w:gz') as archive:
-        for name in ['etc/config/network','etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','etc/n1-build/build-revision','usr/bin/old']:
+        for name in ['etc/config/network','usr/bin/old', *protected]:
             data=b'old settings';member=tarfile.TarInfo('./'+name);member.size=len(data)
             archive.addfile(member,io.BytesIO(data))
     runner=header+'get_root_partition_name() { echo mmcblk2p2; };\n'+restore+'\nrestore'
     r=subprocess.run(['bash','-c',runner],env=settings,capture_output=True,text=True)
     assert r.returncode==0,r.stderr
     assert (live/'etc/config/network').read_text()=='old settings'
-    for name in ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','etc/n1-build/build-revision']:
+    for name in protected:
         assert (live/name).read_text()=='new system'
     assert not (live/'usr/bin/old').exists()
     (base/'reboot').unlink()
@@ -109,6 +117,10 @@ else: sys.exit(1)
     assert (live/'etc/config/network').read_text()=='uploaded'
     assert (data_partition/'openwrt_config.tar.gz').exists()
     (data_partition/'openwrt_config.tar.gz').unlink()
+    with tarfile.open(backup/'config.tar.gz','w:gz') as archive:
+        archive.addfile(tarfile.TarInfo('./etc/not-in-list'))
+    r=subprocess.run(['bash','-c',runner],env=settings,capture_output=True)
+    assert r.returncode!=0 and not (live/'etc/not-in-list').exists() and not (base/'reboot').exists()
     (backup/'config.tar.gz').write_bytes(b'corrupt')
     r=subprocess.run(['bash','-c',runner],env=settings,capture_output=True,text=True)
     assert r.returncode!=0 and not (base/'reboot').exists()

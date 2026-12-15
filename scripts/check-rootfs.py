@@ -151,7 +151,7 @@ commands = ['btrfs', 'mkfs.btrfs', 'mkfs.fat', 'mkfs.ext4', 'fatlabel', 'chattr'
             'ipcalc.sh', 'mount', 'umount', 'tar', 'gzip', 'md5sum', 'sha256sum',
             'iperf3', 'mtr', 'jsonfilter', 'stat', 'od', 'flock', 'awk', 'grep', 'sed', 'find',
             'dd', 'sync', 'bash', 'curl', 'poweroff', 'chroot', 'cmp', 'readlink', 'basename',
-            'du', 'getfattr', 'setfattr']
+            'du', 'getfattr', 'setfattr', 'mktemp']
 runtime_tools = {}
 for command in commands:
     candidates = [target_file(root / folder / command)

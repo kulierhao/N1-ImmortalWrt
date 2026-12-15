@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory() as temporary:
         'etc/n1-build/build-revision': 'r11 · aaaaaaa\n',
         'etc/openwrt_release': "DISTRIB_RELEASE='25.12.2'\n",
         'etc/config/system': 'fixture\n',
+        'etc/rc.common': 'new service helper\n',
         'etc/init.d/cron': '#!/bin/sh\nUSE_PROCD=1\n',
         'etc/apk/world': 'base\n',
         'etc/apk/keys/official.pem': 'new key',
@@ -279,7 +280,8 @@ unmount_loop_auto
         'etc/config/homeproxy': 'custom DNS\n',
         'etc/config/fstab': 'stale boot and root mounts\n',
         'etc/modules.d/old-module': 'old-module\n',
-        'etc/sysupgrade.conf': '/etc/modules.d/old-module\n/etc/n1-build/build.env\n',
+        'etc/sysupgrade.conf': '/etc/modules.d/old-module\n/etc/n1-build/build.env\n/etc/rc.common\n',
+        'etc/rc.common': 'old service helper\n',
         'etc/n1-build/build.env': 'KERNEL_RELEASE=6.18.67-flippy-95+\n',
         'etc/config/extra-app': 'extra settings\n',
         'etc/extra-app.conf': 'registered settings\n',
@@ -460,6 +462,7 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             assert 'root=UUID=new-root-uuid' in (live_boot / 'uEnv.txt').read_text()
             if mode.startswith('keep'):
                 assert 'cron enable' in calls
+                assert (installed / 'etc/rc.common').read_text() == 'new service helper\n'
                 assert (installed / 'tmp/lock/procd_cron.lock').is_file()
                 assert (installed / 'etc/config/network').read_text() == 'custom network\n'
                 assert (installed / 'etc/config/homeproxy').read_text() == 'custom DNS\n'

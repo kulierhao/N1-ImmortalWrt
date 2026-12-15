@@ -39,11 +39,14 @@ s = s[:a] + '''    local -a paths=()
     exit 0''' + s[b:]
 old = '        tar xzf "${BACKUP_FILE}" 2>/dev/null && sync\n'
 assert s.count(old) == 1
-s = s.replace(old, '''        tar tzf "${BACKUP_FILE}" >/dev/null || error_msg "备份文件损坏，未执行恢复"
+s = s.replace(old, '''        /usr/libexec/n1/backup check-local >/dev/null || error_msg "备份文件校验失败，未执行恢复"
         tar xzpf "${BACKUP_FILE}" \\
             --exclude='./etc/fstab' --exclude='etc/fstab' \\
             --exclude='./etc/config/fstab' --exclude='etc/config/fstab' \\
-            --exclude='./etc/rc.local' --exclude='etc/rc.local' \\
+            --exclude='./etc/rc.local*' --exclude='etc/rc.local*' \\
+            --exclude='./etc/rc.common' --exclude='etc/rc.common' \\
+            --exclude='./etc/rc.d/*' --exclude='etc/rc.d/*' \\
+            --exclude='./boot/*' --exclude='boot/*' \\
             --exclude='./etc/n1-build/*' --exclude='etc/n1-build/*' \\
             --exclude='./usr/*' --exclude='usr/*' \\
             --exclude='./bin/*' --exclude='bin/*' \\

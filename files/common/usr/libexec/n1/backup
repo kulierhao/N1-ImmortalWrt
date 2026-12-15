@@ -17,18 +17,35 @@ case "$1" in
     list)
         exec /usr/sbin/openwrt-backup -p
         ;;
-    check)
+    check|check-local)
+        [ "$1" != check-local ] || incoming=$archive
         [ -s "$incoming" ] && [ ! -L "$incoming" ] || die "未找到有效的上传归档"
-        tar -tzf "$incoming" >/dev/null || die "配置归档损坏"
-        tar -tzf "$incoming" | while IFS= read -r entry; do
-            case "$entry" in
-                ''|/*|../*|*/../*|*/..) die "配置归档包含不安全的文件路径" ;;
+        # Match the local list, never a policy supplied inside the archive.
+        set -f
+        patterns=$(sed 's/#.*//' /etc/amlogic_backup_list.conf)
+        list=$(mktemp) || exit 1
+        trap 'rm -f "$list"' EXIT
+        tar -tvzf "$incoming" >"$list" || die "配置归档损坏"
+        awk '!/^[-d]/ { exit 1 }' "$list" || die "配置归档中存在不支持的链接或特殊文件"
+        tar -tzf "$incoming" >"$list" || die "配置归档损坏"
+        [ -s "$list" ] || die "配置归档为空"
+        while IFS= read -r entry; do
+            name=${entry#./}
+            name=${name%/}
+            case "/$name/" in
+                *//*|*/../*|*/./*) die "配置归档包含不安全的文件路径" ;;
             esac
-        done
-        if tar -tvzf "$incoming" | grep -Eq '^[^-d]'; then
-            die "配置归档中存在不支持的链接或特殊文件"
-        fi
-        tar -tzf "$incoming"
+            allowed=0
+            for pattern in $patterns; do
+                pattern=${pattern#./}
+                pattern=${pattern#/}
+                pattern=${pattern%/}
+                [ -n "$pattern" ] || continue
+                case "$name/" in $pattern/*) allowed=1; break ;; esac
+            done
+            [ "$allowed" = 1 ] || die "配置归档包含本机备份清单以外的路径：$entry"
+        done <"$list"
+        cat "$list"
         ;;
     restore)
         "$0" check >/dev/null

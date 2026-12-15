@@ -201,6 +201,7 @@ jobs:
             dist/*.manifest
             dist/resolved-package-versions.txt
             dist/package-sha256sums.txt
+            dist/rootfs-attributes.json
             dist/kernel-audit.json
             dist/image-audit.txt
             dist/release/SHA256SUMS
