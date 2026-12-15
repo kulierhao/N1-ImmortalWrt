@@ -41,6 +41,37 @@ commit = 'a' * 40
 artifact = 'n1-firmware-123-1'
 marker = '<!-- n1-build: ' + artifact + ' -->'
 
+# Exercise the exact download gate independently of the mocked gh commands.
+verify_download = next(step['run'] for step in workflow['jobs']['release']['steps']
+                       if step['name'] == '校验固件完整性')
+for kernel in kernels.values():
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        files = base / 'firmware/release'
+        files.mkdir(parents=True)
+        image = files / f'immortalwrt-25.12.2-n1-{kernel}-r24.1.img.gz'
+        image.write_bytes(b'checked download')
+        sums = files / 'SHA256SUMS'
+        valid = hashlib.sha256(image.read_bytes()).hexdigest() + '  ' + image.name + '\n'
+
+        def verify(ok):
+            result = subprocess.run(['bash', '-c', verify_download], cwd=base, capture_output=True)
+            assert (result.returncode == 0) == ok, (kernel, sums.read_text(), result.stderr)
+
+        for invalid in ('', valid * 2, valid.replace(image.name, '../' + image.name)):
+            sums.write_text(invalid)
+            verify(False)
+        sums.write_text(valid)
+        verify(True)
+        extra = files / 'extra.img.gz'
+        extra.write_bytes(b'extra')
+        verify(False)
+        extra.unlink()
+        image.write_bytes(b'damaged')
+        verify(False)
+        image.unlink()
+        verify(False)
+
 mock_gh = '''#!/usr/bin/env python3
 import json, os, shutil, sys
 from pathlib import Path

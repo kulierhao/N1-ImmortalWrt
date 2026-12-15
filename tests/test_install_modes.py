@@ -116,6 +116,22 @@ PY
             result=subprocess.run(['bash','-c',helper+'lsblk() { return 1; }; n1_unmount_device /dev/mmcblk2'])
             self.assertNotEqual(result.returncode,0)
 
+    def test_mount_identity(self):
+        cleaned = module.clean(source)
+        for args in ['1 vfat', '2 btrfs', '4 btrfs']:
+            self.assertIn('n1_mount_matches ' + args, cleaned)
+        helper = cleaned[cleaned.index('n1_mount_matches() {'):cleaned.index('swapoff -a ||')]
+        with tempfile.TemporaryDirectory() as tmp:
+            mounts = Path(tmp) / 'mounts'
+            script = 'EMMC_NAME=mmcblk2\n' + helper.replace('/proc/mounts', str(mounts))
+            valid = '/dev/mmcblk2p2 /mnt/mmcblk2p2 btrfs rw,relatime 0 0\n'
+            for line in ('', valid, valid.replace('/dev/mmcblk2p2', '/dev/sda2'),
+                         valid.replace('rw,', 'ro,'), valid.replace('btrfs', 'vfat'),
+                         valid.replace('/mnt/mmcblk2p2', '/mnt/mmcblk2p20'), valid + valid):
+                mounts.write_text(line)
+                result = subprocess.run(['bash', '-c', script + 'n1_mount_matches 2 btrfs'])
+                self.assertEqual(result.returncode == 0, line == valid, line)
+
     def test_factory_extraction(self):
         cleaned=module.clean(source)
         a=cleaned.index('        echo "正在安装出厂系统文件')

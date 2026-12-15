@@ -41,10 +41,24 @@ fi
 n1_unmount_target() {
     n1_unmount_device "/dev/${EMMC_NAME}" || error_msg "目标分区卸载或挂载核验失败，已停止安装"
 }
+n1_mount_matches() {
+    local device="/dev/${EMMC_NAME}p$1" target="/mnt/${EMMC_NAME}p$1"
+    awk -v device="$device" -v target="$target" -v fs="$2" '
+        $2 == target {
+            count++
+            if ($1 == device && $3 == fs && $4 ~ /(^|,)rw(,|$)/) valid++
+        }
+        END { exit !(count == 1 && valid == 1) }
+    ' /proc/mounts
+}
 swapoff -a || error_msg "无法停用交换分区"
 n1_unmount_target
 
 ''' + source[b:]
+    # Require the exact source, destination, filesystem and write mode.
+    for number, fs in [('1', 'vfat'), ('2', 'btrfs')]:
+        replace('    mnt=$(lsblk -l -o MOUNTPOINT | grep /mnt/${EMMC_NAME}p' + number + ')',
+                f'    mnt=""\n    if n1_mount_matches {number} {fs}; then mnt=mounted; fi')
     # Partition changes and formatting both generate hotplug events. Check
     # again before writes, even with the frontend's target mount guard active.
     replace('echo "Partition complete."\n', 'echo "Partition complete."\nn1_unmount_target\n')
@@ -106,7 +120,7 @@ n1_unmount_target
         umount -f /mnt/${EMMC_NAME}p2''')
     # Check all target filesystems and leave no target mounted on success.
     replace('echo "Successful installed, please unplug the USB, re-insert the power supply to start the openwrt."',
-            '''awk -v device="/dev/${EMMC_NAME}p4" -v target="/mnt/${EMMC_NAME}p4" '$1 == device && $2 == target && $3 == "btrfs" { found=1 } END { exit !found }' /proc/mounts || error_msg "共享分区挂载核验失败"
+            '''n1_mount_matches 4 btrfs || error_msg "共享分区挂载核验失败"
 sync || error_msg "最终写入同步失败"
 btrfs device stats -c /mnt/${EMMC_NAME}p4 || error_msg "共享分区存在文件系统错误"
 umount /mnt/${EMMC_NAME}p4 || error_msg "共享分区卸载失败"

@@ -41,6 +41,8 @@ import json, os, shlex, sys
 from pathlib import Path
 p=Path(os.environ['TEST_STATE']); state=json.loads(p.read_text())
 a=[x for x in sys.argv[1:] if x!='-q']; op=a[0]
+if op in ('set', 'delete', 'commit') and a[1].startswith('firewall'):
+    with (p.parent/'writes').open('a') as log: print(op, a[1], file=log)
 if op=='show':
     for name, value in sorted(state.items()):
         if name == a[1] or name.startswith(a[1]+'.'):
@@ -106,8 +108,21 @@ p.write_text(json.dumps(state))
         assert data['firewall.n1_bypass_snat.src_ip']=='lan'
         assert data['firewall.n1_bypass_snat.dest_ip']=='!lan'
         before=reloads.read_text()
+        writes=(base/'writes').read_text()
         subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
         assert before==reloads.read_text(), 'Unchanged LAN must not reload firewall'
+        assert (base/'writes').read_text()==writes, 'Unchanged LAN must not modify UCI'
+    data=json.loads(state.read_text())
+    data['firewall.n1_bypass_snat.src_ip']=['10.0.0.0/24']
+    state.write_text(json.dumps(data))
+    original_reload=reload.read_text()
+    reload.write_text('#!/bin/sh\nexit 1\n')
+    result=subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses})
+    assert result.returncode and not (base/'locks/n1-network.subnets').exists()
+    reload.write_text(original_reload)
+    subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
+    assert reloads.read_text()==before+'reload\n'
+    assert json.loads(state.read_text())['firewall.n1_bypass_snat.src_ip']=='lan'
     tool('sysctl', '#!/bin/sh\nexit 1\n')
     tool('logger', '#!/bin/sh\nexit 0\n')
     subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':''},check=True)

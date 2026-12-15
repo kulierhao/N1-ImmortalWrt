@@ -20,6 +20,23 @@ with tempfile.TemporaryDirectory() as directory:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(packit / name, destination)
     subprocess.run(['python3', str(project / 'scripts/prepare-flippy.py'), str(fixture)], check=True)
+    first_run = fixture / 'files/first_run.sh'
+    subprocess.run(['bash', '-n', str(first_run)], check=True)
+    expansion = first_run.read_text()
+    start = expansion.index('# N1 USB expansion guard')
+    end = expansion.index('echo "Root disk name:')
+    assert start < end < expansion.index('parted ---pretend-input-tty')
+    guard = expansion[start:end].replace('/sys/class/block', str(fixture / 'block'))
+    for disk, root_name, parts, allowed in [
+        ('sda', 'sda2', (1, 2), True), ('sdb', 'sdb2', (1, 2, 3), False),
+        ('sdc', 'sdc2', (1, 2, 3, 4), False), ('sdd', 'sdd2', (2, 4), False),
+        ('mmcblk2', 'mmcblk2p2', (1, 2), False), ('sde', 'sde3', (1, 2), False),
+    ]:
+        for part in parts:
+            (fixture / 'block' / disk / (disk + str(part))).mkdir(parents=True)
+        result = subprocess.run(['bash', '-c', 'n1_expand_fail() { exit 42; }\n' + guard + 'exit 0'],
+                                env={**os.environ, 'DISK_NAME': disk, 'ROOT_PTNAME': root_name})
+        assert result.returncode == (0 if allowed else 42), (disk, parts)
     helpers = (fixture / 'public_funcs').read_text()
     for variable in ('FMW_HOME', 'BOARD_FIRMWARE_HOME'):
         assert 'cp -a --no-preserve=ownership ${' + variable + '}/* lib/firmware/' in helpers

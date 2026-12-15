@@ -13,6 +13,7 @@ printf '%s  %s\n' "$IMAGEBUILDER_SHA256" "$work/imagebuilder.tar.zst" | sha256su
 tar --zstd -xf "$work/imagebuilder.tar.zst" -C "$work"
 ib="$work/${IMAGEBUILDER_NAME%.tar.zst}"
 export OPENSSL_CONF=/dev/null
+python3 tests/test_packages_real.py "$ib/staging_dir/host/bin/apk"
 arch=$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\([^"]*\)"/\1/p' "$ib/.config")
 [[ -n "$arch" ]]
 grep -v '/kmods/' "$ib/repositories" > "$work/runtime.list"

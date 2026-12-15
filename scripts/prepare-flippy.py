@@ -82,9 +82,21 @@ assert 'docker' not in s.lower() and 'adguard' not in s.lower()
 s = s.replace('#!/bin/bash\n', '#!/bin/bash\nset -o pipefail\nn1_expand_fail() { logger -t n1-firstboot "首次扩容失败，请检查分区与存储日志"; exit 1; }\n', 1)
 s = s.replace('    destory_myself\n    exit 1', '    n1_expand_fail')
 s = s.replace('\t      destory_myself\n\t      exit 1', '\t      n1_expand_fail')
+# Refuse a non-USB layout or an interrupted expansion before even letting
+# parted repair the GPT. Keep the original hook and logs for diagnosis.
+anchor = 'echo "Root disk name: ${DISK_NAME}"'
+assert s.count(anchor) == 1, 'Unknown first-run disk detection'
+s = s.replace(anchor, '''# N1 USB expansion guard
+[[ "$ROOT_PTNAME" == sd[a-z]2 && "$ROOT_PTNAME" == "${DISK_NAME}2" ]] || n1_expand_fail
+parts=(/sys/class/block/"$DISK_NAME"/"$DISK_NAME"[0-9]*)
+[[ ${#parts[@]} == 2 && -d "/sys/class/block/$DISK_NAME/${DISK_NAME}1" &&
+   -d "/sys/class/block/$DISK_NAME/${DISK_NAME}2" ]] || n1_expand_fail
+''' + anchor)
 lines = []
 for line in s.splitlines():
     stripped = line.strip()
+    if stripped.startswith('CURRENT_PT_CNT=$('):
+        line += ' || n1_expand_fail'
     if (stripped.startswith('parted /dev/') and ' mkpart ' in stripped) or re.match(r'^(mkfs\.|mount -t )', stripped):
         line += ' || n1_expand_fail'
     lines.append(line)
