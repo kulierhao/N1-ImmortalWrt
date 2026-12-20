@@ -61,14 +61,20 @@ function lanAddresses(value) {
             address.split('.').every(octet => Number(octet) <= 255));
 }
 
-function monitor(keep, defaultAddress) {
+function monitor(keep, defaultAddress, reset = false) {
+    const progress = reset ? {
+        ...phases,
+        validating: () => _('Checking the factory archive…'),
+        preparing: () => _('Preparing to reset…'),
+        finishing: () => _('Finishing the reset…')
+    } : phases;
     const host = keep ? window.location.host : defaultAddress;
     const started = Date.now();
-    const step = E('p', { 'class': 'spinning' }, phases.validating());
+    const step = E('p', { 'class': 'spinning' }, progress.validating());
     const elapsed = E('span', {}, '0');
     let polling = false;
     let rebooting = false;
-    ui.showModal(_('Upgrading firmware…'), [
+    ui.showModal(reset ? _('Resetting to defaults…') : _('Upgrading firmware…'), [
         step,
         E('p', {}, [_('Elapsed time'), ' ', elapsed, ' ', _('seconds')]),
         E('p', {}, keep
@@ -77,7 +83,7 @@ function monitor(keep, defaultAddress) {
     ]);
 
     function reconnect() {
-        step.textContent = phases.rebooting();
+        step.textContent = progress.rebooting();
         window.clearInterval(timer);
         if (host)
             window.setTimeout(function() { ui.awaitReconnect(host); }, 10000);
@@ -90,22 +96,22 @@ function monitor(keep, defaultAddress) {
         polling = true;
         run(['status']).then(function(status) {
             const [state, phase] = status.split('\n', 2);
-            if (state === 'running' && Object.hasOwn(phases, phase)) {
+            if (state === 'running' && Object.hasOwn(progress, phase)) {
                 rebooting = phase === 'rebooting';
-                step.textContent = phases[phase]();
+                step.textContent = progress[phase]();
             }
             if (state === 'done') reconnect();
             if (state === 'failed') {
                 window.clearInterval(timer);
-                ui.showModal(_('Upgrade failed'), [
-                    E('p', {}, failureReason(phase) || _('Upgrade could not finish. Check the upgrade log via SSH.')),
+                ui.showModal(reset ? _('Reset failed') : _('Upgrade failed'), [
+                    E('p', {}, failureReason(phase) || (reset ? _('Reset failed') : _('Upgrade could not finish. Check the upgrade log via SSH.'))),
                     E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Close'))
                 ]);
             }
         }).catch(function() {
             if (rebooting)
                 return reconnect();
-            step.textContent = _('Connection interrupted. Checking upgrade status…');
+            step.textContent = reset ? _('Resetting to defaults…') : _('Connection interrupted. Checking upgrade status…');
         }).finally(function() {
             polling = false;
         });
@@ -114,6 +120,26 @@ function monitor(keep, defaultAddress) {
 
 return baseclass.extend({
     lanAddresses: lanAddresses,
+
+    handleReset: function() {
+        ui.showModal(_('Reset to defaults'), [
+            E('p', {}, _('This will remove your settings, login password and additional packages. User data on the shared partition will be preserved. Continue?')),
+            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+            E('button', {
+                'class': 'cbi-button cbi-button-negative important',
+                'click': ui.createHandlerFn(null, async function() {
+                    try {
+                        const address = await run(['reset', 'yes']);
+                        monitor(false, lanAddresses(address)[0], true);
+                    }
+                    catch (error) {
+                        ui.hideModal();
+                        ui.addNotification(null, E('p', {}, error.message));
+                    }
+                })
+            }, _('Perform reset'))
+        ]);
+    },
 
     handleUpload: function() {
         const keep = E('input', { 'type': 'checkbox', 'checked': 'checked' });

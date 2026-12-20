@@ -145,6 +145,12 @@ def integrate_view(source):
 \t\to.inputtitle = _('Upload archive...');
 \t\to.onclick = L.bind(this.handleRestore, this);
 
+\t\to = ss.option(form.Button, 'reset', _('Reset to defaults'),
+\t\t\t_('Reset the current firmware to its defaults. Only available when booted from eMMC.'));
+\t\to.inputstyle = 'reset important';
+\t\to.inputtitle = _('Perform reset');
+\t\to.onclick = L.bind(n1Upgrade.handleReset, n1Upgrade);
+
 \t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions',
 \t\t\t_('Flash new firmware image'),
 \t\t\t_('Upload the .img.gz firmware from this project. The same file is used for USB installation and upgrades.'));

@@ -10,7 +10,10 @@ assert s.count('ZSTD_LEVEL=6\n') == 1, 'Unknown backup root compression setting'
 s = s.replace('ZSTD_LEVEL=6\n', 'ZSTD_LEVEL=1\n')
 a = s.index('# Customize backup list\n')
 b = s.index('\nerror_msg() {', a)
-s = s[:a] + '''# Project configuration paths; no generic application defaults.
+s = s[:a] + '''mkdir -p /var/lock || exit 1
+exec 9>>/var/lock/n1-upgrade.guard || exit 1
+flock -n 9 || { echo "系统维护任务正在进行，请稍后再试" >&2; exit 1; }
+# Project configuration paths; no generic application defaults.
 backup_list_conf="/etc/amlogic_backup_list.conf"
 [[ -s "$backup_list_conf" ]] || { echo "配置备份清单不存在" >&2; exit 1; }
 BACKUP_LIST=""

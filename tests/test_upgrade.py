@@ -264,6 +264,9 @@ unmount_loop_auto
     oldroot = work / 'old-root'
     runtime = work / 'runtime-helper'
     runtime_source = re.sub(r'(?<![\w/])/boot(?=[/;\s"\'])', str(live_boot), source)
+    runtime_source = runtime_source.replace("local image_root='' manifest=/etc", 'local image_root=$source_root manifest=$source_root/etc')
+    runtime_source = runtime_source.replace('[[ -s /etc/n1-build/factory.sha256', '[[ -s "$source_root"/etc/n1-build/factory.sha256')
+    runtime_source = runtime_source.replace("IP=//p' /etc/n1-build/build.env", "IP=//p' $source_root/etc/n1-build/build.env")
     runtime_source = runtime_source.replace('/sbin/reboot', 'fixture_reboot')
     runtime_source = runtime_source.replace('/usr/libexec/n1/packages.sh', str(PROJECT / 'files/common/usr/libexec/n1/packages.sh'))
     runtime_source = runtime_source.replace('n1_prepare_packages / ', 'n1_prepare_packages "$oldroot" ')
@@ -323,7 +326,7 @@ unmount_loop_auto
     (oldroot / 'etc/rc.d').mkdir()
     (oldroot / 'etc/rc.d/S50cron').symlink_to('../init.d/cron')
     base_env = rootfiles[build_env_path]
-    for mode in ['clean', 'keep', 'keep-612', 'keep-package', 'keep-feed-conflict', 'keep-scan-error',
+    for mode in ['clean', 'reset', 'reset-corrupt', 'reset-mismatch', 'keep', 'keep-612', 'keep-package', 'keep-feed-conflict', 'keep-scan-error',
                  'package-failure', 'owner-failure', 'backup-failure',
                  'root-failure', 'fs-failure', 'boot-failure', 'boot-verify-failure', 'delete-failure',
                  'restore-failure', 'pending-restore', 'pending-reboot', 'reboot-failure', 'duplicate-root']:
@@ -431,6 +434,24 @@ fi
 rm -f "$stage/error"
 worker_error=$stage/error
 trap finish EXIT
+if [[ "$mode" == reset* ]]; then
+    active=2
+    cp "$source_root/.factory/SHA256SUMS" "$source_root/etc/n1-build/factory.sha256"
+    mkdir -p "$stage/factory-2"
+    rm -f "$stage/factory-2/"*
+    cp "$source_root/.factory/"* "$stage/factory-2/"
+    echo userdata >"$stage/../user-file"
+    if [[ "$mode" == reset-corrupt ]]; then echo broken >>"$stage/factory-2/rootfs.tar.gz"; fi
+    if [[ "$mode" == reset-mismatch ]]; then echo stale >"$source_root/etc/n1-build/factory.sha256"; fi
+    trap - EXIT
+    rmdir "$lock"
+    layout() { :; }
+    main reset yes
+    wait "$!"
+    cat "$stage/upgrade.log" >&2
+    [[ $(cat "$stage/state") == done ]]
+    exit
+fi
 inspect "$3"
 close_image
 expand_image() { return 91; }
@@ -440,7 +461,10 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         result = subprocess.run(['bash', '-c', script, 'test', str(helper), str(stage),
                                  checksum(upload), str(image_root), str(runtime), str(oldroot), mode],
                                 capture_output=True, text=True, env=env)
-        if mode in ['package-failure', 'owner-failure', 'keep-feed-conflict', 'keep-scan-error', 'backup-failure',
+        if mode.startswith('reset'):
+            assert result.stdout.strip() == '192.168.2.253', result.stderr
+            assert (work / 'user-file').read_text() == 'userdata\n'
+        if mode in ['reset-corrupt', 'reset-mismatch', 'package-failure', 'owner-failure', 'keep-feed-conflict', 'keep-scan-error', 'backup-failure',
                     'pending-restore', 'pending-reboot']:
             assert result.returncode != 0
             assert not (stage / 'calls').exists(), 'Preflight failure must precede formatting'
@@ -458,10 +482,13 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         assert (stage / 'calls').exists(), result.stderr
         calls = (stage / 'calls').read_text()
         installed = stage / 'new-root'
-        if mode in ['clean', 'keep', 'keep-612', 'keep-package']:
+        if mode in ['clean', 'reset', 'keep', 'keep-612', 'keep-package']:
             assert result.returncode == 0, result.stderr
             assert (installed / 'etc/n1-build/source-commit').read_text() == COMMIT + '\n'
             assert (installed / 'etc/n1-build/build-revision').read_text() == 'r11 · aaaaaaa\n'
+            assert (installed / 'etc/n1-build/factory.sha256').read_bytes() == (stage / 'factory-3/SHA256SUMS').read_bytes()
+            if mode == 'reset':
+                assert (stage / 'factory-2/rootfs.tar.gz').samefile(stage / 'factory-3/rootfs.tar.gz')
             assert 'reboot' in calls
             phases = ('validating', 'preparing', 'writing', 'verifying', 'boot', 'finishing', 'rebooting')
             assert tuple(line.split('] ', 1)[1] for line in result.stderr.splitlines()
@@ -593,6 +620,7 @@ main check keep
             time.sleep(0.02)
         assert ready.exists(), log.read_text()
         assert job_run('main status').stdout.startswith('checking\n')
+        assert job_run('main reset yes').returncode != 0
         assert job_run('main check keep').returncode != 0
         assert job_run('main discard keep "$3"').returncode != 0
         assert (stage/'state').read_text().strip() == 'checking'

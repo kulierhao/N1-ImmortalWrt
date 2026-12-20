@@ -56,6 +56,7 @@ for item in ("'require n1.upgrade as n1Upgrade';",
 assert "/sbin/sysupgrade" not in patched
 assert "handleSysupgradeConfirm" not in patched
 assert "handleFirstboot" not in patched
+assert patched.count("L.bind(n1Upgrade.handleReset, n1Upgrade)") == 1
 assert "handleBlock" not in patched
 for invalid in (
     source.replace("\thandleBlock(", "\thandleOther("),

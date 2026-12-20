@@ -143,6 +143,25 @@ PY
                 result = subprocess.run(['bash', '-c', script + 'n1_mount_matches 2 btrfs'])
                 self.assertEqual(result.returncode == 0, line == valid, line)
 
+    def test_shared_factory_store(self):
+        import hashlib
+        cleaned = module.clean(source)
+        start = cleaned.index('store=/mnt/${EMMC_NAME}p4/.n1-upgrade')
+        block = cleaned[start:cleaned.index('sync || error_msg "最终写入同步失败"', start)]
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = Path(tmp) / 'shared'
+            shared.mkdir()
+            (shared / 'user-file').write_text('keep')
+            manifest = []
+            for name in ['boot-files.sha256', 'boot-mode', 'boot.tar.gz', 'rootfs.tar.gz', 'system-files.sha256']:
+                (Path(tmp) / name).write_text(name)
+                manifest.append(hashlib.sha256(name.encode()).hexdigest() + '  ' + name)
+            (Path(tmp) / 'SHA256SUMS').write_text('\n'.join(manifest) + '\n')
+            block = block.replace('/mnt/${EMMC_NAME}p4', str(shared)).replace('/.factory/', tmp + '/')
+            subprocess.run(['bash', '-ec', block], check=True)
+            self.assertEqual((shared / '.n1-upgrade/factory-2/rootfs.tar.gz').read_text(), 'rootfs.tar.gz')
+            self.assertEqual((shared / 'user-file').read_text(), 'keep')
+
     def test_factory_extraction(self):
         cleaned=module.clean(source)
         a=cleaned.index('        echo "正在安装出厂系统文件')
@@ -169,6 +188,8 @@ PY
             checks=base/'system-files.sha256'
             checks.write_text(hashlib.sha256((factory/'usr/factory-file').read_bytes()).hexdigest()+'  usr/factory-file\n')
             block=block.replace('/.factory/system-files.sha256',str(checks))
+            (target/'etc/n1-build').mkdir(parents=True)
+            block=block.replace('/.factory/SHA256SUMS',str(checks))
             subprocess.run(['bash','-e','-o','pipefail','-c',
                 'error_msg() { echo "$*" >&2; exit 1; };\n'+block],cwd=target,check=True,stdout=subprocess.DEVNULL)
             self.assertEqual((target/'etc/shadow').read_text().split(':')[1],'')
