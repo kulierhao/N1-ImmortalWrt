@@ -20,33 +20,16 @@ with tempfile.TemporaryDirectory() as tmp:
     tool('sleep','#!/bin/sh\nexit 0\n')
     tool('reboot','#!/bin/sh\necho reboot > "$REBOOT_PROOF"\n')
     tool('id','#!/bin/sh\necho 0\n')
-    tool('btrfs', '''#!/usr/bin/env python3
-import os,sys,shutil
-from pathlib import Path
-a=sys.argv[1:]
-if a[0]=='property': print('ro=true')
-elif a[:2]==['subvolume','snapshot']:
-    if os.environ.get('FAIL_SNAPSHOT')=='1': sys.exit(1)
-    shutil.copytree(a[2],a[3])
-elif a[:2]==['subvolume','delete']: shutil.rmtree(a[2])
-else: sys.exit(1)
-''')
     env={**os.environ,'PATH':str(tools)+':'+os.environ['PATH'],'REBOOT_PROOF':str(base/'reboot')}
-    # Run actual firstboot, redirecting every absolute system path to this fixture.
-    recovery=(project/'files/common/sbin/firstboot').read_text()
-    for fail in (True,False):
-        case=base/('fail' if fail else 'success');case.mkdir()
-        (case/'etc').mkdir();(case/'etc/current').write_text('current')
-        (case/'snapshot').mkdir();(case/'snapshot/factory').write_text('factory')
-        script=recovery.replace('/.snapshots/etc-000',str(case/'snapshot')).replace('/etc',str(case/'etc')).replace('cd /\n','cd "'+str(case)+'"\n')
-        r=subprocess.run(['bash','-c',script],input='yes\n',text=True,capture_output=True,
-            env={**env,'FAIL_SNAPSHOT':'1' if fail else '0'})
-        if fail:
-            assert r.returncode!=0 and (case/'etc/current').exists()
-            assert not (base/'reboot').exists()
+    tool('upgrade', '#!/bin/sh\necho "$*" >>"$REBOOT_PROOF"\nif [ "$1" = status ]; then echo done; fi\n')
+    recovery=(project/'files/common/sbin/firstboot').read_text().replace('/usr/libexec/n1/upgrade',str(tools/'upgrade'))
+    for answer in ('', 'no', 'yes'):
+        r=subprocess.run(['bash','-c',recovery],input=answer+'\n',text=True,capture_output=True,env=env)
+        if answer == 'yes':
+            assert r.returncode == 0 and (base/'reboot').read_text() == 'reset yes\nstatus\n'
+            (base/'reboot').unlink()
         else:
-            assert r.returncode==0 and (case/'etc/factory').exists(),r.stderr
-            assert (base/'reboot').exists();(base/'reboot').unlink()
+            assert r.returncode and not (base/'reboot').exists()
     source=base/'backup-script';shutil.copyfile(packit/'files/openwrt-backup',source)
     subprocess.run(['python3',str(project/'scripts/clean-backup.py'),str(source)],check=True)
     subprocess.run(['bash','-n',str(source)],check=True)
@@ -187,4 +170,4 @@ block=s[a:b]+'echo START\n'
 for value in ['yes\n','no\n','\n','YES\n','other\n','']:
     r=subprocess.run(['sh','-c',block],input=value,text=True,capture_output=True)
     assert ('START' in r.stdout)==(value=='yes\n')
-print('Recovery snapshot failure, successful reset, optional backup paths and tar failure checks passed.')
+print('Reset confirmation, optional backup paths and tar failure checks passed.')

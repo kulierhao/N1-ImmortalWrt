@@ -71,6 +71,7 @@ n1_unmount_target
     source = source[:a] + '''        echo "正在安装出厂系统文件 ..."
         tar -xzpf /.factory/rootfs.tar.gz || error_msg "出厂系统解压失败"
         sha256sum -c /.factory/system-files.sha256 >/dev/null || error_msg "系统文件校验失败"
+        cp /.factory/SHA256SUMS etc/n1-build/factory.sha256 || error_msg "保存出厂校验清单失败"
         # eMMC already has four partitions; do not run USB expansion again.
         cp -f etc/rc.local.orig etc/rc.local || error_msg "启动配置生成失败"
         rm -f etc/first_run.sh etc/part_size etc/rc.local.orig
@@ -122,6 +123,10 @@ n1_unmount_target
     # Check all target filesystems and leave no target mounted on success.
     replace('echo "Successful installed, please unplug the USB, re-insert the power supply to start the openwrt."',
             '''n1_mount_matches 4 btrfs || error_msg "共享分区挂载核验失败"
+store=/mnt/${EMMC_NAME}p4/.n1-upgrade
+mkdir -m 700 "$store" "$store/factory-2" || error_msg "创建出厂归档目录失败"
+cp /.factory/{SHA256SUMS,boot-files.sha256,boot-mode,boot.tar.gz,rootfs.tar.gz,system-files.sha256} "$store/factory-2/" || error_msg "保存出厂归档失败"
+(cd "$store/factory-2" && sha256sum -c SHA256SUMS >/dev/null) || error_msg "出厂归档校验失败"
 sync || error_msg "最终写入同步失败"
 btrfs device stats -c /mnt/${EMMC_NAME}p4 || error_msg "共享分区存在文件系统错误"
 umount /mnt/${EMMC_NAME}p4 || error_msg "共享分区卸载失败"

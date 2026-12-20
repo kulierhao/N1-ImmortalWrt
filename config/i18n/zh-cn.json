@@ -56,5 +56,14 @@
   "Cannot read backup list": "无法读取备份清单",
   "Download an N1 configuration archive (not a full firmware image).": "下载当前系统配置的备份归档。",
   "Restore an N1 configuration archive.": "上传备份归档以恢复系统配置。",
-  "N1 configuration backup paths. Full eMMC images are not created by this page.": "自定义备份时需要包含的配置文件与目录。"
+  "N1 configuration backup paths. Full eMMC images are not created by this page.": "自定义备份时需要包含的配置文件与目录。",
+  "Reset to defaults": "重置为默认",
+  "Perform reset": "执行重置",
+  "Reset the current firmware to its defaults. Only available when booted from eMMC.": "将当前固件恢复为默认设置。仅适用于从 eMMC 启动的设备。",
+  "This will remove your settings, login password and additional packages. User data on the shared partition will be preserved. Continue?": "此操作将清除当前配置、登录密码及额外安装的软件包，并保留共享分区中的用户数据。确定要继续吗？",
+  "Checking the factory archive…": "正在校验出厂归档…",
+  "Preparing to reset…": "正在准备重置…",
+  "Finishing the reset…": "正在完成重置…",
+  "Resetting to defaults…": "正在恢复默认设置，请勿关闭电源…",
+  "Reset failed": "重置失败"
 }

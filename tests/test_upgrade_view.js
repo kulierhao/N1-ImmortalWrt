@@ -47,7 +47,7 @@ assert.match(translations['Checking image integrity, partition capacity and upgr
 
 async function test(keep, fail, targetAddress, expectedHost,
     { change = false, replaced = false, extras = '0', writeFailure = false,
-        uploadFailure = false, checkFailure = false, disconnectOnReboot = false } = {}) {
+        reset = false, uploadFailure = false, checkFailure = false, disconnectOnReboot = false } = {}) {
     const calls = [];
     const inputs = [];
     const reconnects = [];
@@ -86,10 +86,11 @@ async function test(keep, fail, targetAddress, expectedHost,
         calls.push(args);
         if (fail && args[0] === 'check')
             return { code: 1, stderr: 'tar: invalid archive\nN1_ERROR: 固件校验失败' };
+        if (args[0] === 'reset') return { code: 0, stdout: targetAddress };
         if (args[0] === 'check') { checks++; statusPolls = 0; }
         if (args[0] === 'prepare') return { code: 0, stdout: '/mnt/mmcblk2p4/.n1-upgrade/firmware.img.gz' };
         if (args[0] === 'status') {
-            if (calls.some(args => args[0] === 'start')) {
+            if (reset || calls.some(args => args[0] === 'start')) {
                 const state = [
                     'running\nvalidating', 'running\npreparing', 'running\nwriting',
                     'running\nverifying', 'running\nboot', 'running\nfinishing', 'done'
@@ -117,6 +118,21 @@ async function test(keep, fail, targetAddress, expectedHost,
     const view = new Function('baseclass', 'fs', 'ui', 'E', '_', 'window', 'Date', source)(
         baseclass, api, ui, E, translate, window, { now: () => now });
     assert.equal(extensions, 1, 'LuCI module must extend baseclass');
+    if (reset) {
+        view.handleReset();
+        assert.match(textOf(modal), /保留共享分区中的用户数据/);
+        button(modal, '取消').attrs.click();
+        assert.deepEqual(calls, []);
+        view.handleReset();
+        await button(modal, '执行重置').attrs.click();
+        assert.deepEqual(calls, [['reset', 'yes']]);
+        for (let i = 0; i < 7; i++) {
+            poll();
+            await new Promise(setImmediate);
+        }
+        assert.deepEqual(reconnects, [expectedHost]);
+        return;
+    }
     view.handleUpload();
     const tree = modal.children;
     assert.equal(inputs.length, 1);
@@ -211,6 +227,7 @@ async function test(keep, fail, targetAddress, expectedHost,
 }
 
 (async function() {
+    await test(false, false, '192.168.2.253', '192.168.2.253', { reset: true });
     await test(true, false, '192.168.2.253', '10.20.3.42:8443');
     await test(false, false, '192.168.2.253', '192.168.2.253');
     await test(false, false, '192.168.6.253', '192.168.6.253');

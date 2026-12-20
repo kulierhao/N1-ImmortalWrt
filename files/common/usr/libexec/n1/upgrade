@@ -29,7 +29,7 @@ layout() {
     [[ $(id -u) == 0 ]] || die '需要 root 权限'
     [[ $(tr -d '\0' </proc/device-tree/model) == 'Phicomm N1' ]] || die '设备不是斐讯 N1'
     root=$(awk '$2=="/" {print $1}' /proc/mounts)
-    [[ "$root" =~ ^/dev/(mmcblk[0-9]+)p([23])$ ]] || die '仅支持从 eMMC 启动后升级'
+    [[ "$root" =~ ^/dev/(mmcblk[0-9]+)p([23])$ ]] || die '请先从 eMMC 启动系统'
     disk=${BASH_REMATCH[1]}; active=${BASH_REMATCH[2]}; inactive=$((5-active))
     [[ -e /sys/block/$disk/${disk}boot0 || -e /sys/block/${disk}boot0 ]] || die '未识别到 eMMC'
     bootdev=/dev/${disk}p1; target=/dev/${disk}p${inactive}; shared=/mnt/${disk}p4
@@ -384,12 +384,54 @@ check_running_boot() {
     valid_boot_root /boot/uEnv.txt "$uuid" || die '启动配置指向其他系统分区，请先确认启动状态'
 }
 
+# Keep one archive per root slot. Only replace project files for the
+# inactive slot. The running root holds a separate copy of its manifest.
+store_factory() {
+    local dest=$stage/factory-$inactive name tmp
+    [[ -d "$payload" && ! -L "$payload" && ! -L "$dest" ]] || die '出厂归档目录无效'
+    mkdir -p "$dest"
+    for name in SHA256SUMS boot-files.sha256 boot-mode boot.tar.gz rootfs.tar.gz system-files.sha256; do
+        [[ -f "$payload/$name" && ! -L "$payload/$name" ]] || die '出厂归档不完整'
+        [[ ! -L "$dest/$name" && ! -d "$dest/$name" ]] || die '出厂归档路径无效'
+        # A reset reuses the exact same files on P4. Subsequent upgrades
+        # replace directory entries and never truncate a shared inode.
+        if [[ "$1" == reset ]]; then
+            [[ "$payload/$name" -ef "$dest/$name" ]] ||
+                ln -f "$payload/$name" "$dest/$name" || die '无法保存出厂归档'
+            continue
+        fi
+        tmp=$(mktemp "$dest/.copy.XXXXXX")
+        if ! cp "$payload/$name" "$tmp" || ! mv -f "$tmp" "$dest/$name"; then
+            rm -f "$tmp"
+            die '无法保存出厂归档，请检查共享分区剩余空间'
+        fi
+    done
+    payload=$dest
+}
+
+reset_payload() {
+    local image_root='' manifest=/etc/n1-build/factory.sha256
+    payload=$stage/factory-$active
+    [[ -s "$manifest" && ! -L "$manifest" ]] || die '当前系统缺少出厂归档校验信息，请使用 U 盘重新安装'
+    [[ ! -L "$payload" && -f "$payload/SHA256SUMS" && ! -L "$payload/SHA256SUMS" ]] ||
+        die '当前系统缺少出厂归档'
+    [[ $(sha256sum <"$manifest") == "$(sha256sum <"$payload/SHA256SUMS")" ]] ||
+        die '出厂归档与当前固件不匹配'
+    validate_payload
+}
+
 install() {
     local keep=$1 expected=$2 mp=$stage/new-root bootbackup=$stage/boot-backup
     local active_theme root_options=compress=zstd:1
     [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
     check_running_boot
-    reuse_image "$expected"
+    if [[ "$expected" == reset ]]; then
+        [[ "$keep" == clean ]] || die '恢复选项无效'
+        set_phase validating
+        reset_payload
+    else
+        reuse_image "$expected"
+    fi
     set_phase preparing
     prepare_software "$keep"
     [[ "$keep" != keep ]] || preserve
@@ -404,6 +446,11 @@ install() {
         [[ $(printf '%s\n' "$mounts" | wc -l) == 1 && "$mounts" == /mnt/${disk}p${inactive} ]] || die '备用分区有额外挂载，请先卸载'
         n1_unmount_device "$target" || die '备用分区卸载失败'
     fi
+    store_factory "$expected"
+    if [[ "$expected" != reset ]]; then
+        (cd "$payload"; sha256sum -c SHA256SUMS >&2) || die '出厂归档写入校验失败'
+    fi
+    check_capacity
     mkdir -p "$mp"
     local uuid
     uuid=$(uuidgen)
@@ -445,6 +492,7 @@ config mount
  option fstype 'vfat'
  option enabled '1'
 EOF
+    cp "$payload/SHA256SUMS" "$mp/etc/n1-build/factory.sha256"
     btrfs subvolume snapshot -r "$mp/etc" "$mp/.snapshots/etc-000"
     [[ $(btrfs property get -ts "$mp/.snapshots/etc-000" ro) == ro=true ]]
     if [[ "$keep" == keep ]]; then
@@ -644,8 +692,8 @@ main() {
     layout "$action"
     exec 9>>"$lock.guard"
     if [[ "$action" != status ]]; then
-        flock -n 9 || die '已有升级任务，请等待或检查日志'
-        [[ ! -e "$lock" && ! -L "$lock" ]] || die '已有升级任务，请等待或检查日志'
+        flock -n 9 || die '系统维护任务正在进行，请稍后再试'
+        [[ ! -e "$lock" && ! -L "$lock" ]] || die '系统维护任务正在进行，请稍后再试'
         stage_id=$(stat -c '%d:%i' "$stage")
         stage_idle || { hold_upgrade; exit 1; }
     fi
@@ -664,10 +712,23 @@ main() {
                 echo idle >"$stage/state"
             fi
             ;;
-        check|start)
+        check|start|reset)
+            if [[ "$action" == reset ]]; then
+                [[ "$keep" == yes && $# == 2 ]] || die '请确认是否恢复出厂设置'
+                check_running_boot
+                [[ -s /etc/n1-build/factory.sha256 && -d "$stage/factory-$active" ]] ||
+                    die '当前系统缺少出厂归档，请使用 U 盘重新安装'
+                local address
+                address=$(sed -n 's/^N1_DEFAULT_LAN_IP=//p' /etc/n1-build/build.env)
+                [[ -n "$address" ]] || die '无法读取默认管理地址'
+                keep=clean
+                expected=reset
+            fi
             [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
             state=checking
-            if [[ "$action" == start ]]; then
+            if [[ "$action" == reset ]]; then
+                state=running
+            elif [[ "$action" == start ]]; then
                 [[ "$expected" =~ ^[0-9a-f]{64}$ && $(sed -n '1p' "$stage/image-cache") == "$expected" &&
                    $(cat "$stage/state") == checked && $(cat "$stage/check-mode") == "$keep" ]] ||
                     die '请先上传并校验固件'
@@ -682,7 +743,11 @@ main() {
             echo "$state" >"$stage/state"
             run_worker "$action" "$keep" "$expected" >&8 2>&1 </dev/null &
             trap - EXIT
-            if [[ "$action" == check ]]; then echo '正在校验'; else echo '已开始升级'; fi
+            case "$action" in
+                check) echo '正在校验' ;;
+                reset) echo "$address" ;;
+                start) echo '已开始升级' ;;
+            esac
             ;;
         status)
             state=$(cat "$stage/state" 2>/dev/null || echo idle)
