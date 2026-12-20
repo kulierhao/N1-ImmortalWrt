@@ -31,28 +31,30 @@ for path in [*Path('files').rglob('*.json'), *Path('config').rglob('*.json')]:
 w = yaml.load(Path('.github/workflows/build.yml').read_text(), Loader=yaml.BaseLoader)
 assert set(w['on']) == {'workflow_dispatch'}, 'Only manual builds are allowed'
 inputs = w['on']['workflow_dispatch']['inputs']
-assert set(inputs) == {'publish', 'kernel_series', 'update_type'}
+assert set(inputs) == {'update_type'}
 update = inputs['update_type']
 assert update['type'] == 'choice' and update['required'] == 'true'
-assert update['default'] == '正式更新' and update['options'] == ['正式更新', '修订更新']
-assert inputs['publish']['default'] == 'false'
-selector = inputs['kernel_series']
+assert update['default'] == '小版本更新' and update['options'] == ['小版本更新', '大版本更新']
+assert w['permissions'] == {'contents': 'read'}
 sys.path.insert(0, str(Path('scripts').resolve()))
 resolver = runpy.run_path('scripts/resolve-upstreams.py')
-assert selector['type'] == 'choice' and selector['required'] == 'true'
-assert selector['default'] == resolver['DEFAULT_KERNEL_SERIES'] == '6.18'
-assert selector['options'] == list(resolver['KERNEL_SERIES']) == ['6.18', '6.12']
+assert resolver['DEFAULT_KERNEL_SERIES'] == '6.18'
+assert resolver['KERNEL_SERIES'] == ('6.18',)
 quality = yaml.load(Path('.github/workflows/quality.yml').read_text(), Loader=yaml.BaseLoader)
 pins = next(step for step in quality['jobs']['audit']['steps'] if step.get('id') == 'pins')
-assert 'for series in ' + ' '.join(selector['options']) + '; do' in pins['run']
+assert 'scripts/resolve-upstreams.py --kernel-series 6.18' in pins['run']
+assert '6.12' not in pins['run']
 upstream = next(step for step in w['jobs']['build']['steps'] if step.get('id') == 'upstream')
-assert upstream['env']['KERNEL_SERIES'] == '${{ inputs.kernel_series }}'
+assert upstream['env']['KERNEL_SERIES'] == '6.18'
 assert 'scripts/resolve-upstreams.py --kernel-series "$KERNEL_SERIES"' in upstream['run']
 assert w['jobs']['build']['env']['TZ'] == 'Asia/Shanghai'
-assert w['jobs']['build']['outputs']['release_tag'] == '${{ steps.upstream.outputs.release_tag }}'
-assert w['jobs']['release']['env']['RELEASE_TAG'] == '${{ needs.build.outputs.release_tag }}'
-assert w['jobs']['release']['needs'] == 'build'
-assert w['jobs']['release']['if'] == "inputs.publish && github.ref == 'refs/heads/main'"
+release = yaml.load(Path('.github/workflows/release.yml').read_text(), Loader=yaml.BaseLoader)
+assert [w['name'], release['name'], quality['name']] == ['固件构建', '固件发布', '源码检查']
+assert set(release['on']) == {'workflow_dispatch'}
+assert set(release['on']['workflow_dispatch']['inputs']) == {'revision'}
+assert 'release' not in w['jobs']
+assert release['jobs']['release']['if'] == w['jobs']['build']['if'] == "github.ref == 'refs/heads/main'"
+assert release['concurrency'] == w['concurrency']
 packages = Path('config/common.packages').read_text() + Path('config/immortalwrt/packages.txt').read_text()
 assert 'luci-app-amlogic' not in packages
 requested = {pkg for line in packages.splitlines() for pkg in line.partition('#')[0].split()}

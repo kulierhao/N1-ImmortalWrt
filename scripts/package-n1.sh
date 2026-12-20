@@ -44,7 +44,7 @@ image_bytes=$(stat -c %s "${images[0]}")
     exit 1
 }
 # The package name must agree with the revision already embedded in LuCI.
-name="immortalwrt-${FIRMWARE_VERSION}-n1-${KERNEL_RELEASE}"
+name="immortalwrt-${FIRMWARE_VERSION}"
 if [[ -n "${N1_BUILD_NUMBER:-}" || -n "${GITHUB_RUN_NUMBER:-}" ]]; then
     read -r revision _ < "$project/dist/build-revision.txt"
     [[ "$revision" =~ ^r[1-9][0-9]*(\.[1-9][0-9]*)?$ && "$revision" == "r${N1_BUILD_NUMBER:-}" ]] || {
@@ -53,7 +53,7 @@ if [[ -n "${N1_BUILD_NUMBER:-}" || -n "${GITHUB_RUN_NUMBER:-}" ]]; then
     }
     name+="-$revision"
 fi
-name+=".img.gz"
+name+="-${KERNEL_RELEASE}.img.gz"
 gzip -c "${images[0]}" > "$project/dist/release/$name"
 sudo env N1_SYSTEM="$N1_SYSTEM" N1_RESOLVED_ENV="$N1_RESOLVED_ENV" \
     bash "$project/scripts/verify-image.sh" "$project/dist/release/$name"
