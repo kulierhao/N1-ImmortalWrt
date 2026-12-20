@@ -16,6 +16,17 @@ module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
 source = Path(sys.argv[1]).read_text(); sys.argv = [sys.argv[0]]
 
 class FactoryInstall(unittest.TestCase):
+    def test_root_compression(self):
+        cleaned = module.clean(source)
+        self.assertIn('ZSTD_LEVEL="1"', cleaned)
+        self.assertIn('mount -t btrfs -o compress=zstd:${ZSTD_LEVEL} /dev/${EMMC_NAME}p2', cleaned)
+        self.assertIn('rootflags=compress=zstd:${ZSTD_LEVEL}', cleaned)
+        self.assertIn('UUID=${ROOTFS1_UUID} / btrfs compress=zstd:${ZSTD_LEVEL}', cleaned)
+        self.assertIn("option options 'compress=zstd:${ZSTD_LEVEL}'", cleaned)
+        shared = 'mount -t btrfs /dev/${EMMC_NAME}p4 /mnt/${EMMC_NAME}p4'
+        self.assertIn(shared, source)
+        self.assertIn(shared, cleaned)
+
     def test_hotplug_target_guard(self):
         handler=(project/'files/common/etc/hotplug.d/block/10-mount').read_text()
         with tempfile.TemporaryDirectory() as tmp:

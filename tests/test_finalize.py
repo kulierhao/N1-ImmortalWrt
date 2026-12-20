@@ -43,6 +43,21 @@ with tempfile.TemporaryDirectory() as directory:
         assert result.returncode == (0 if allowed else 42), (disk, parts)
         assert rc_file.read_text() == ('' if 3 in parts or 4 in parts else hook) + '# preserve user edits\n'
     helpers = (fixture / 'public_funcs').read_text()
+    # Generate USB mount files with the actual adapted Flippy function.
+    usb = fixture / 'usb'
+    (usb / 'etc/config').mkdir(parents=True)
+    level, = [line for line in helpers.splitlines() if line.startswith('export ZSTD_LEVEL=')]
+    assert level == 'export ZSTD_LEVEL=1'
+    start = helpers.index('function create_fstab_config() {')
+    function = helpers[start:helpers.index('\n}', start) + 2]
+    subprocess.run(['bash', '-ec', level + '\n' + function + '\ncreate_fstab_config'],
+                   env={'TGT_ROOT': str(usb), 'ROOTFS_UUID': 'usb', 'PLATFORM': 'amlogic',
+                        'BOOT_LABEL': 'BOOT'}, check=True, capture_output=True)
+    assert 'UUID=usb / btrfs compress=zstd:1 0 1' in (usb / 'etc/fstab').read_text()
+    assert "option options 'compress=zstd:1'" in (usb / 'etc/config/fstab').read_text()
+    mk = (fixture / 'mk_s905d_n1.sh').read_text()
+    assert 'rootflags=compress=zstd:${ZSTD_LEVEL} ' in mk
+    assert 'mount_fs "${TGT_DEV}p2" "${TGT_ROOT}" "btrfs" "compress=zstd:${ZSTD_LEVEL}"' in mk
     for variable in ('FMW_HOME', 'BOARD_FIRMWARE_HOME'):
         assert 'cp -a --no-preserve=ownership ${' + variable + '}/* lib/firmware/' in helpers
 for mode in (0, 1):

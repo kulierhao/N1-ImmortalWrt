@@ -51,6 +51,7 @@ else: sys.exit(1)
     subprocess.run(['python3',str(project/'scripts/clean-backup.py'),str(source)],check=True)
     subprocess.run(['bash','-n',str(source)],check=True)
     s=source.read_text();a=s.index('backup() {');b=s.index('\nrestore() {',a)
+    assert 'ZSTD_LEVEL=1' in s and "option options 'compress=zstd:${ZSTD_LEVEL}'" in s
     block=s[a:b].replace('cd /','cd "$LIVE"')
     live=base/'live';live.mkdir();(live/'settings').write_text('configuration')
     (live/'linked').symlink_to('settings')

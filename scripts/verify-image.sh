@@ -45,7 +45,7 @@ with tarfile.open(sys.argv[1]) as archive:
     shutdown = archive.getmember('etc/rc.d/K90umount')
     assert shutdown.issym() and shutdown.linkname == '../init.d/umount'
     assert (Path(sys.argv[4]) / shutdown.name).readlink() == Path(shutdown.linkname)
-    files = ('etc/init.d/umount', 'etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common',
+    files = ('etc/fstab', 'etc/config/fstab', 'etc/init.d/umount', 'etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1', 'etc/rc.common',
              'usr/share/ucode/luci/template/header.ut', 'usr/lib/lua/luci/i18n/n1.zh-cn.lmo',
              'www/luci-static/resources/n1/upgrade.js', 'www/luci-static/resources/view/system/flash.js',
              'www/luci-static/resources/ui.js')
@@ -53,6 +53,21 @@ with tarfile.open(sys.argv[1]) as archive:
     release = sys.argv[5]
     config = (Path(sys.argv[3]) / f'config-{release}').read_text().splitlines()
     root = Path(sys.argv[4])
+    mounts = [line.split() for line in (root / 'etc/fstab').read_text().splitlines()
+              if line.strip() and not line.lstrip().startswith('#')]
+    assert [row[2:4] for row in mounts if row[1] == '/'] == [['btrfs', 'compress=zstd:1']], 'etc/fstab'
+    # A matching option on a different mount must not satisfy the root check.
+    sections = []
+    for line in (root / 'etc/config/fstab').read_text().splitlines():
+        fields = line.split()
+        if fields[:1] == ['config']:
+            sections.append(fields[1:])
+        elif sections and fields[:1] == ['option']:
+            sections[-1].append(fields[1:])
+    options = [row[1:] for section in sections if section[0] == 'mount'
+               and ['target', "'/rom'"] in section
+               for row in section[1:] if row[:1] == ['options']]
+    assert options == [["'compress=zstd:1'"]], 'etc/config/fstab'
     modules = {
         'CONFIG_NETFILTER_NETLINK': 'net/netfilter/nfnetlink',
         'CONFIG_NETFILTER_NETLINK_QUEUE': 'net/netfilter/nfnetlink_queue',
@@ -109,6 +124,11 @@ expected = 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb'
 boot = Path(sys.argv[3])
 assert sorted(str(p.relative_to(boot)) for p in (boot / 'dtb').rglob('*') if not p.is_dir()) == [expected], 'Unexpected BOOT device-tree files'
 with tarfile.open(sys.argv[2]) as archive:
+    env = (boot / 'uEnv.txt').read_bytes()
+    assert archive.extractfile('./uEnv.txt').read() == env, 'uEnv.txt'
+    flags = [arg for line in env.decode().splitlines() if line.startswith('APPEND=')
+             for arg in line[7:].split() if arg.startswith('rootflags=')]
+    assert flags == ['rootflags=compress=zstd:1'], 'uEnv.txt rootflags'
     required = {'zImage', 'uInitrd', expected, f'config-{release}'}
     assert set(audit['boot_sha256']) == required
     for name, digest in audit['boot_sha256'].items():

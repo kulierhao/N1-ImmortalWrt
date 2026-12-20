@@ -141,6 +141,7 @@ losetup() {
 }
 mount() {
     local last=${@: -1}
+    if [[ "$last" == "$stage/new-root" ]]; then echo "$*" >>"$stage/calls"; fi
     if [[ "$last" == "$stage/image-root" ]]; then cp -a "$source_root/." "$last/"; fi
 }
 umount() { [[ "$1" == "$stage/"* ]]; }
@@ -342,7 +343,7 @@ unmount_loop_auto
         kernel = '6.12.121-flippy-95+o' if mode == 'keep-612' else '6.18.68-flippy-95+'
         bootfiles['./zImage'] = kernel
         extra = ' root=UUID=conflict' if mode == 'duplicate-root' else ''
-        bootfiles['./uEnv.txt'] = 'APPEND=root=UUID=old-root resume=UUID=other' + extra + '\n'
+        bootfiles['./uEnv.txt'] = 'APPEND=root=UUID=old-root rootflags=compress=zstd:1 resume=UUID=other' + extra + '\n'
         rootfiles[build_env_path] = base_env + f'\nKERNEL_RELEASE={kernel}\n'
         write(image_root / build_env_path, rootfiles[build_env_path])
         reset()
@@ -468,12 +469,15 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             assert (live_boot / 'boot.ini').read_text() == 'fixture'
             assert (live_boot / 'zImage').read_text() == kernel
             assert (installed / build_env_path).read_text() == rootfiles[build_env_path]
+            assert '-t btrfs -o compress=zstd:1 ' in calls
+            assert 'UUID=new-root-uuid / btrfs compress=zstd:1 0 1' in (installed / 'etc/fstab').read_text()
+            assert "option options 'compress=zstd:1'" in (installed / 'etc/config/fstab').read_text()
             assert 'new-root-uuid' in (installed / 'etc/config/fstab').read_text()
             assert not (installed / 'etc/modules.d/old-module').exists()
             assert not (stage / 'boot-backup/pending').exists()
             with tarfile.open(stage / 'boot-backup/boot.tar') as boot_archive:
                 assert boot_archive.extractfile('./zImage').read() == b'running kernel'
-            assert (live_boot / 'uEnv.txt').read_text() == 'APPEND=root=UUID=new-root-uuid resume=UUID=other\n'
+            assert (live_boot / 'uEnv.txt').read_text() == 'APPEND=root=UUID=new-root-uuid rootflags=compress=zstd:1 resume=UUID=other\n'
             if mode.startswith('keep'):
                 assert 'cron enable' in calls
                 assert (installed / 'etc/rc.common').read_text() == 'new service helper\n'

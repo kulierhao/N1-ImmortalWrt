@@ -386,7 +386,7 @@ check_running_boot() {
 
 install() {
     local keep=$1 expected=$2 mp=$stage/new-root bootbackup=$stage/boot-backup
-    local active_theme
+    local active_theme root_options=compress=zstd:1
     [[ "$keep" == keep || "$keep" == clean ]] || die '升级选项不正确'
     check_running_boot
     reuse_image "$expected"
@@ -408,7 +408,7 @@ install() {
     local uuid
     uuid=$(uuidgen)
     mkfs.btrfs -f -U "$uuid" -L "EMMC_ROOTFS$((inactive-1))" -m single "$target"
-    mount -t btrfs -o compress=zstd:6 "$target" "$mp"
+    mount -t btrfs -o "$root_options" "$target" "$mp"
     root_mounted=1
     btrfs subvolume create "$mp/etc"
     if [[ -n "$prepared_root" ]]; then
@@ -425,7 +425,7 @@ install() {
     [[ ! -f "$mp/etc/rc.local.orig" ]] || cp "$mp/etc/rc.local.orig" "$mp/etc/rc.local"
     rm -f "$mp/etc/first_run.sh" "$mp/etc/part_size" "$mp/etc/rc.local.orig"
     cat >"$mp/etc/fstab" <<EOF
-UUID=$uuid / btrfs compress=zstd:6 0 1
+UUID=$uuid / btrfs $root_options 0 1
 LABEL=EMMC_BOOT /boot vfat defaults 0 2
 EOF
     cat >"$mp/etc/config/fstab" <<EOF
@@ -437,7 +437,7 @@ config mount
  option target '/rom'
  option uuid '$uuid'
  option fstype 'btrfs'
- option options 'compress=zstd:6'
+ option options '$root_options'
  option enabled '1'
 config mount
  option target '/boot'
