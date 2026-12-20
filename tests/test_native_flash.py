@@ -150,13 +150,18 @@ async function test(code, reject, restored = '', expectedHosts = []) {
         }
     };
     const E = () => ({ submit() { submitted++; } });
+    let map, field, value;
     class Section {
-        option() { return { subsection: new Section() }; }
+        option(type, name) {
+            if (name === 'editlist')
+                return field = { formvalue(id) { assert.equal(id, 'config'); return value; } };
+            return { subsection: new Section() };
+        }
         varargs(args, from) { return Array.from(args).slice(from); }
         render() { return Promise.resolve({ appendChild() {} }); }
     }
     class JSONMap {
-        constructor() { this.sections = []; }
+        constructor() { map = this; this.sections = []; }
         section() { const s = new Section(); this.sections.push(s); return s; }
         render() { return Promise.all(this.sections.map(s => s.render())); }
     }
@@ -164,6 +169,7 @@ async function test(code, reject, restored = '', expectedHosts = []) {
         { extend: x => x }, api, ui, E, x => x,
         { getSessionID: () => 'session' }, { location: { host: '192.168.2.253' } },
         { env: { cgi_base: '/cgi-bin' }, hasViewPermission: () => true,
+          resolveDefault: (p, fallback) => p.catch(() => fallback),
           bind: (fn, ctx, ...args) => fn.bind(ctx, ...args) },
         { JSONMap, NamedSection: Section }, n1Upgrade);
     await view.render();
@@ -181,6 +187,50 @@ async function test(code, reject, restored = '', expectedHosts = []) {
     await pending;
     assert.equal(submitted, 1);
     assert.equal(notifications.length, 0);
+
+    const path = '/etc/amlogic_backup_list.conf';
+    let disk = './etc/config/\n', writes = 0;
+    api.read = async () => { throw new Error('read failed'); };
+    api.write = async (file, text) => { assert.equal(file, path); disk = text; writes++; };
+    value = './etc/hosts';
+    await field.load('config');
+    await view.handleBackupSave(map);
+    assert.equal(writes, 0, 'must not overwrite an unreadable list');
+    assert(notifications.length > 0);
+    api.read = async file => { assert.equal(file, path); return disk; };
+    assert.equal(await field.load('config'), disk);
+    for (value of [undefined, '', '  \r\n ', '# disabled\n  # ./etc/hosts']) {
+        const before = notifications.length;
+        await view.handleBackupSave(map);
+        assert.equal(writes, 0);
+        assert.equal(notifications.length, before + 1);
+    }
+    value = './etc/config/\r\n./etc/hosts\r\n';
+    disk = './etc/ssh/\n';
+    await view.handleBackupSave(map);
+    assert.equal(writes, 0, 'another page changed the list');
+    await field.load('config');
+    await view.handleBackupSave(map);
+    assert.equal(disk, './etc/config/\n./etc/hosts\n');
+    value = './etc/dropbear';
+    await view.handleBackupSave(map);
+    assert.equal(writes, 2);
+    assert.equal(disk, './etc/dropbear\n');
+    const write = api.write;
+    const read = api.read;
+    value = './etc/hosts';
+    const failures = notifications.length;
+    api.read = async () => { throw new Error('read failed before write'); };
+    await view.handleBackupSave(map);
+    assert.equal(writes, 2);
+    api.read = read;
+    api.write = async () => { throw new Error('write failed'); };
+    await view.handleBackupSave(map);
+    assert.equal(notifications.length, failures + 2);
+    api.write = write;
+    await Promise.all([view.handleBackupSave(map), view.handleBackupSave(map)]);
+    assert.equal(writes, 3);
+    assert.equal(disk, './etc/hosts\n');
 }
 (async () => {
     await test(0, false, '192.168.4.25/24 10.1.2.3 999.0.0.1\n', ['192.168.4.25', '10.1.2.3']);

@@ -39,7 +39,8 @@ s = s[:a] + '''    local -a paths=()
     exit 0''' + s[b:]
 old = '        tar xzf "${BACKUP_FILE}" 2>/dev/null && sync\n'
 assert s.count(old) == 1
-s = s.replace(old, '''        tar xzpf "${BACKUP_FILE}" \\
+s = s.replace(old, '''        tar xzpf "$restore_file" \\
+            --exclude='./etc/amlogic_backup_list.conf' --exclude='etc/amlogic_backup_list.conf' \\
             --exclude='./etc/fstab' --exclude='etc/fstab' \\
             --exclude='./etc/config/fstab' --exclude='etc/config/fstab' \\
             --exclude='./etc/rc.local*' --exclude='etc/rc.local*' \\
@@ -55,13 +56,19 @@ s = s.replace(old, '''        tar xzpf "${BACKUP_FILE}" \\
             --exclude='./etc/uci-defaults/*' --exclude='etc/uci-defaults/*' \\
             || error_msg "恢复失败，已停止自动重启"
         sync || error_msg "恢复同步失败，已停止自动重启"
+        if [[ "$restore_file" != "$BACKUP_FILE" ]]; then
+            mv -f "$restore_file" "$BACKUP_FILE" || error_msg "保存备份失败，已停止自动重启"
+            trap - EXIT
+            sync || error_msg "备份同步失败，已保留原件"
+            rm -f "$candidate" || error_msg "无法清理已恢复的备份"
+        fi
 ''')
 # An explicitly uploaded archive takes priority over an older data-partition copy.
 old = '''    [ -f "/tmp/upload/${BACKUP_NAME}" ] && mv -f "/tmp/upload/${BACKUP_NAME}" ${BACKUP_FILE}
     [ -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ] && mv -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ${BACKUP_FILE}
 '''
 assert s.count(old) == 1
-s = s.replace(old, '''    local candidate="$BACKUP_FILE" tmp
+s = s.replace(old, '''    local candidate="$BACKUP_FILE" restore_file="$BACKUP_FILE" tmp
     if [ -f "/tmp/upload/${BACKUP_NAME}" ]; then
         candidate="/tmp/upload/${BACKUP_NAME}"
     elif [ -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ]; then
@@ -74,15 +81,15 @@ s = s.replace(old, '''    local candidate="$BACKUP_FILE" tmp
         # atomic rename. A bad upload must not replace the last good backup.
         [[ ! -L "$candidate" ]] || error_msg "备份文件校验失败，未执行恢复"
         tmp=$(mktemp "${BACKUP_FILE}.XXXXXX") || error_msg "上传备份保存失败"
-        if ! cp "$candidate" "$tmp" ||
-           ! /usr/libexec/n1/backup check-local "$tmp" >/dev/null ||
-           ! mv -f "$tmp" "$BACKUP_FILE"; then
-            rm -f "$tmp"
+        trap 'rm -f -- "$tmp"' EXIT
+        cp "$candidate" "$tmp" && /usr/libexec/n1/backup check-local "$tmp" >/dev/null ||
             error_msg "备份文件校验失败，未执行恢复"
-        fi
-        rm -f "$candidate" || error_msg "备份读取失败"
+        restore_file="$tmp"
     fi
 ''')
+old = '    if [ -f "${BACKUP_FILE}" ]; then'
+assert s.count(old) == 1
+s = s.replace(old, '    if [ -f "$restore_file" ]; then')
 old = '        sleep 3\n        reboot\n        exit 0\n'
 assert s.count(old) == 1
 s = s.replace(old, '''        if [[ "${N1_BACKUP_NO_REBOOT:-0}" != 1 ]]; then
