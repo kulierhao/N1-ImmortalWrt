@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
-name: Source Quality
+name: 源码检查
 
 # Check the same inputs used by manual firmware builds.
 on:
@@ -36,22 +36,20 @@ jobs:
       - name: 检查源码
         run: bash scripts/check-source.sh
 
-      - name: 校验 6.18 和 6.12 系列的 N1 内核包
+      - name: 校验 6.18 系列的 N1 内核包
         id: pins
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           export N1_RESOLVED_ENV="$GITHUB_WORKSPACE/.work/resolved.env"
-          for series in 6.18 6.12; do
-            python3 scripts/resolve-upstreams.py --kernel-series "$series"
-            source "$N1_RESOLVED_ENV"
-            python3 scripts/build_metadata.py immortalwrt "$N1_RESOLVED_ENV" > "$RUNNER_TEMP/n1-$series.env"
-            grep -Fx "KERNEL_RELEASE=$KERNEL_RELEASE" "$RUNNER_TEMP/n1-$series.env"
-            grep -Fx "PACKIT_COMMIT=$PACKIT_COMMIT" "$RUNNER_TEMP/n1-$series.env"
-            python3 scripts/check-kernel.py ".work/kernel-$KERNEL_VERSION.tar.gz" "dist/kernel-audit-$series.json"
-          done
+          python3 scripts/resolve-upstreams.py --kernel-series 6.18
+          source "$N1_RESOLVED_ENV"
+          python3 scripts/build_metadata.py immortalwrt "$N1_RESOLVED_ENV" > "$RUNNER_TEMP/n1-6.18.env"
+          grep -Fx "KERNEL_RELEASE=$KERNEL_RELEASE" "$RUNNER_TEMP/n1-6.18.env"
+          grep -Fx "PACKIT_COMMIT=$PACKIT_COMMIT" "$RUNNER_TEMP/n1-6.18.env"
+          python3 scripts/check-kernel.py ".work/kernel-$KERNEL_VERSION.tar.gz" "dist/kernel-audit-6.18.json"
           echo "packit_commit=$PACKIT_COMMIT" >> "$GITHUB_OUTPUT"
-          python3 tests/test_network_deps.py dist/kernel-audit-*.json
+          python3 tests/test_network_deps.py dist/kernel-audit-6.18.json
 
       - name: 校验可选网络组件的 APK 依赖
         run: |

@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from kernel_archive import outer_files
 
 PROJECT = Path(__file__).resolve().parents[1]
-KERNEL_SERIES = ("6.18", "6.12")
+KERNEL_SERIES = ("6.18",)
 DEFAULT_KERNEL_SERIES = KERNEL_SERIES[0]
 FIRMWARE_INDEX = "https://downloads.immortalwrt.org/releases/"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")
