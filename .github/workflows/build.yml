@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       update_type:
-        description: 固件更新类型
+        description: 固件更新类型（首次发布 r26 前统一构建 r26）
         type: choice
         required: true
         default: '小版本更新'
@@ -28,10 +28,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    outputs:
-      tag: ${{ steps.upstream.outputs.release_tag }}
-      revision: ${{ steps.candidate.outputs.revision }}
-      digest: ${{ steps.candidate.outputs.digest }}
     env:
       N1_SYSTEM: immortalwrt
       TZ: Asia/Shanghai
@@ -57,7 +53,6 @@ jobs:
           python3 tests/test_upstream_resolver.py
           python3 tests/test_build_workflow.py
 
-      # Include registered test builds as well as historical releases.
       - name: 核对内核系列发布编号
         id: series_number
         env:
@@ -155,14 +150,15 @@ jobs:
           TAG: ${{ steps.upstream.outputs.release_tag }}
         run: |
           test -s "dist/release/$TAG.img.gz"
-          echo "revision=r$NUMBER" >> "$GITHUB_OUTPUT"
-          echo "digest=$(sha256sum "dist/release/$TAG.img.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          key="r$NUMBER-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          sha256sum "dist/release/$TAG.img.gz" | cut -d' ' -f1 > dist/candidate-sha256.txt
           echo "$TAG" > dist/candidate.txt
 
       - name: 上传测试固件
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: N1-ImmortalWrt-${{ steps.candidate.outputs.revision }}-test
+          name: N1-ImmortalWrt-${{ steps.candidate.outputs.key }}-test
           path: |
             dist/release/
             dist/*.json
@@ -175,6 +171,11 @@ jobs:
           retention-days: 30
           compression-level: 0
 
+      - name: 显示测试包编号
+        env:
+          KEY: ${{ steps.candidate.outputs.key }}
+        run: echo "实机验收通过后，在「固件发布」填写测试包编号 \`$KEY\`。测试包保留 30 天。" >> "$GITHUB_STEP_SUMMARY"
+
       - name: 保留失败记录
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -186,28 +187,3 @@ jobs:
             dist/*.json
           if-no-files-found: ignore
           retention-days: 30
-
-  register:
-    name: 登记测试固件
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: 创建构建标签
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.build.outputs.tag }}
-          REVISION: ${{ needs.build.outputs.revision }}
-          DIGEST: ${{ needs.build.outputs.digest }}
-          KIND: ${{ inputs.update_type }}
-        run: |
-          set -euo pipefail
-          [[ $REVISION =~ ^r[1-9][0-9]*(\.[1-9][0-9]*)?$ ]]
-          [[ $TAG =~ ^immortalwrt-[0-9]+\.[0-9]+\.[0-9]+-(r[1-9][0-9]*(\.[1-9][0-9]*)?)-6\.18\.[0-9]+-flippy-[0-9]+\+o?$ ]]
-          [[ ${BASH_REMATCH[1]} == "$REVISION" && $DIGEST =~ ^[0-9a-f]{64}$ ]]
-          api="repos/$GITHUB_REPOSITORY/git"
-          message=$(printf '%s\nWorkflow run: %s\nSource: %s\nSHA256: %s' "$KIND" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$DIGEST")
-          object=$(gh api "$api/tags" -f tag="$TAG" -f message="$message" -f object="$GITHUB_SHA" -f type=commit --jq .sha)
-          gh api "$api/refs" -f ref="refs/tags/$TAG" -f sha="$object" --silent
-          echo "实机验收通过后，在「固件发布」填写 $REVISION。测试包保留 30 天。" >> "$GITHUB_STEP_SUMMARY"

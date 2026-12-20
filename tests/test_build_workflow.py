@@ -28,14 +28,14 @@ publish = next(step for step in release_job['steps'] if step['name'] == '发布�
 assert numbering['run'] == next(step['run'] for step in release_job['steps'] if step.get('id') == 'series_number')
 assert workflow['concurrency']['group'] == 'n1-firmware-6.18'
 assert numbering['env']['UPDATE_TYPE'] == '${{ inputs.update_type }}'
-assert publish['env']['CURRENT_BASE'] == '${{ steps.series_number.outputs.base }}'
+assert publish['env']['NEXT_NUMBER'] == '${{ steps.series_number.outputs.number }}'
 for step in (upstream, preflight, rootfs, package_step):
     assert step['env']['N1_BUILD_NUMBER'] == '${{ steps.series_number.outputs.number }}'
 for stage in (upstream, preflight, numbering, release_job):
     assert stage['env']['KERNEL_SERIES'] == '6.18'
 kernels = {'6.18': '6.18.67-flippy-95+', '6.12': '6.12.121-flippy-95+o'}
-tag = 'immortalwrt-25.12.2-6.18-20261117-r24'
-tag_612 = 'immortalwrt-25.12.2-6.12-20261117-r24'
+tag = 'immortalwrt-25.12.2-6.18-20261117-r26'
+tag_612 = 'immortalwrt-25.12.2-6.12-20261117-r26'
 commit = 'a' * 40
 artifact = 'n1-firmware-123-1'
 marker = '<!-- n1-build: ' + artifact + ' -->'
@@ -225,7 +225,7 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1,
                'FIRMWARE_ARTIFACT': f'n1-firmware-123-{build_attempt}',
                'RELEASE_TAG': release_tag}
         current = resolve_number(base, env)
-        env.update(CURRENT_BASE=current['base'])
+        env.update(NEXT_NUMBER=current['number'])
         (base / 'calls.jsonl').unlink()
         result = subprocess.run(['bash', '-euo', 'pipefail', '-c', release_script],
                                 cwd=base, env=env, capture_output=True, text=True)
@@ -271,30 +271,28 @@ def run_case(config, selected, state='create', build_attempt=1, run_attempt=1,
 legacy = ['immortalwrt-25.12.2-20261213', 'immortalwrt-25.12.2-20261212']
 check_tag('6.18', tag, legacy)
 check_tag('6.18', tag, [tag_612])
-tag_25 = tag.replace('-r24', '-r25')
-check_tag('6.18', tag_25, [tag, tag_612])
-history = [tag_25.replace('25.12.2', '25.12.1') + '.2', tag, tag_612, 'unrelated-r99']
-assert next_number('6.18', history) == '26'
+tag_27 = tag.replace('-r26', '-r27')
+check_tag('6.18', tag_27, [tag, tag_612])
 r25 = 'immortalwrt-25.12.2-6.18-20261215-r25'
-check_tag('6.18', tag.replace('-r24', '-r26'),
-          [r25, r25.replace('6.18', '6.12'), tag_612.replace('-r24', '-r99')])
-assert next_number('6.18', history, '小版本更新') == '25.3'
-series, own, sibling = "6.18", tag, tag_612
-next_number(series, legacy + [sibling], '小版本更新', failure=True)
+history = [r25, tag_612.replace('-r26', '-r99')]
+series, own, sibling = '6.18', tag, tag_612
+for kind in ['大版本更新', '小版本更新']:
+    for _ in range(3):
+        assert next_number(series, history, kind, bare_tags=[current_tag(tag)]) == '26'
 check_tag(series, own + '.1', [own, sibling + '.3'], '小版本更新')
 previous_day = own.replace('20261117', '20261003')
 check_tag(series, own + '.2', [previous_day, previous_day + '.1'], '小版本更新')
 check_tag(series, own + '.10', [own, own + '.9', own + '.2'], '小版本更新')
-assert next_number(series, [own + '.10', own + '.9'], '小版本更新') == '24.11'
-assert next_number(series, [own + '.10', own + '.9']) == '25'
-assert next_number(series, [own + '.10', own.replace('-r24', '-r25')], '小版本更新') == '25.1'
-# Registered test builds reserve a number even before publication.
+assert next_number(series, [own + '.10', own + '.9'], '小版本更新') == '26.11'
+assert next_number(series, [own + '.10', own + '.9']) == '27'
+assert next_number(series, [own + '.10', own.replace('-r26', '-r27')], '小版本更新') == '27.1'
+# Drafts, prereleases and bare tags never reserve the next number.
 for _ in range(2):
     pending = {own: release(False), own + '.1': release(True),
-               own.replace('-r24', '-r25'): release(False, prerelease=True)}
-    assert next_number(series, [], '小版本更新', releases=pending, bare_tags=[current_tag(own + '.2')]) == '24.3'
-    assert next_number(series, [], releases=pending) == '25'
-assert next_number(series, [own + '.0', own + '.01', own + '.1.2', own + 'x']) == '24'
+               own.replace('-r26', '-r27'): release(False, prerelease=True)}
+    assert next_number(series, [], '小版本更新', releases=pending, bare_tags=[current_tag(own + '.2')]) == '26.1'
+    assert next_number(series, [], releases=pending) == '27'
+assert next_number(series, [own + '.0', own + '.01', own + '.1.2', own + 'x']) == '26'
 # Re-running all jobs of a completed publication must not mint a new version.
 next_number('6.18', [tag], failure=True, run_id='123')
 next_number('6.12', history, failure=True)
@@ -307,8 +305,9 @@ next_number('6.18', [], failure=True, api_error=503)
 
 other = release(False, body='previous firmware', source='b' * 40)
 run_case({}, tag)
+run_case({'bare_tags': [current_tag(tag)]}, None)
 run_case({'releases': {tag_612: other}}, tag)
-run_case({'releases': {tag: other, tag_612: other}}, tag_25, release_tag=tag_25)
+run_case({'releases': {tag: other, tag_612: other}}, tag_27, release_tag=tag_27)
 for invalid in ('touch unexpected-execution', 'FOO=$(touch unexpected-execution)',
                 'FIRMWARE_VERSION=25.12.2', 'N1_DEFAULT_LAN_IP=999.0.0.0'):
     run_case({'reject_before_api': True, 'extra_env': invalid}, None)
@@ -320,7 +319,7 @@ run_case({'reject_before_api': True, 'identity': 'R24'}, None)
 run_case({'reject_before_api': True, 'kernel': '6.180.1-flippy-95+'}, None)
 run_case({'releases': {tag: other}}, None)
 run_case({'releases': {tag: release(True, body='unrelated draft')}}, None)
-run_case({'releases': {tag_25: other}}, None)
+run_case({'releases': {tag_27: other}}, None)
 run_case({'releases': {tag: release(True)}, 'duplicate': True}, None)
 run_case({'releases': {tag: release(True, source='b' * 40)}}, None)
 run_case({'releases': {tag: release(True)}}, tag, state='resume')
@@ -341,7 +340,7 @@ run_case({**fixes, 'releases': {own: other, own + '.1': release(True)}}, own + '
          state='resume', series=series, release_tag=own + '.1', run_attempt=2)
 run_case({**fixes, 'releases': {own: other, own + '.1': release(False)}}, own + '.1',
          state='published', series=series, release_tag=own + '.1', run_attempt=2)
-run_case(fixes, own + '.2', series=series, release_tag=own + '.2')
+run_case(fixes, None, series=series, release_tag=own + '.2')
 run_case({'releases': {tag: release(True, body='different build')}}, None)
 run_case({'fail_operation': 'upload'}, None)
 run_case({'corrupt_download': True}, None)
@@ -397,10 +396,10 @@ print('6.18 releases, revision numbering, titles, image names, checksums and ret
 
 # Simulate the boundary between manual builds and releases without contacting GitHub.
 candidate_step = next(s for s in build_steps if s.get('id') == 'candidate')
-register = workflow['jobs']['register']['steps'][0]
+assert 'register' not in workflow['jobs'] and workflow['permissions']['contents'] == 'read'
 download = next(s for s in release_job['steps'] if 'CANDIDATE' in s.get('env', {}))
 assert download['run'] == 'bash scripts/download-candidate.sh'
-for case in ('valid', 'expired', 'wrong_branch', 'failed', 'changed', 'wrong_number', 'invalid'):
+for case in ('valid', 'rerun', 'expired', 'wrong_branch', 'failed', 'changed', 'wrong_number', 'invalid'):
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         env = fixture_env(base, {}, '6.18')
@@ -408,7 +407,7 @@ for case in ('valid', 'expired', 'wrong_branch', 'failed', 'changed', 'wrong_num
         label = f'immortalwrt-25.12.2-{revision}-6.18.68-flippy-95+'
         env.update(TAG=label, NUMBER=revision[1:], GITHUB_SHA=commit, KIND='小版本更新',
                    GITHUB_REPOSITORY=env['GH_REPO'], GITHUB_STEP_SUMMARY=str(base / 'summary'),
-                   GITHUB_ENV=str(base / 'env'), CASE=case, CANDIDATE=revision)
+                   GITHUB_ENV=str(base / 'env'), CASE=case, GITHUB_RUN_ATTEMPT="1", CANDIDATE=revision+"-456-1")
         release_dir = base / 'dist/release'
         release_dir.mkdir(parents=True)
         image = release_dir / (label + '.img.gz')
@@ -420,22 +419,11 @@ from pathlib import Path
 args = sys.argv[1:]
 path = args[1]
 case = os.environ['CASE']
-if path.endswith('/git/tags'):
-    fields = dict(x.split('=', 1) for x in args if '=' in x)
-    Path('registered.json').write_text(json.dumps(dict(tag=fields['tag'], message=fields['message'],
-        object=dict(type=fields['type'], sha=fields['object']))))
-    print('b'*40)
-elif path.endswith('/git/refs'):
-    assert 'ref=refs/tags/' + os.environ['TAG'] in args
-elif '/matching-refs/' in path:
-    print(json.dumps([dict(ref='refs/tags/' + os.environ['TAG'], object=dict(sha='b'*40))]))
-elif path.endswith('/git/tags/' + 'b'*40):
-    print(Path('registered.json').read_text())
-elif '/runs/456/artifacts?' in path:
+if '/runs/456/artifacts?' in path:
     print(json.dumps(dict(artifacts=[dict(name=path.split('name=')[1], expired=case=='expired')])))
 elif path.endswith('/runs/456'):
     print(json.dumps(dict(id=456, path='.github/workflows/build.yml', event='workflow_dispatch',
-        head_branch='other' if case=='wrong_branch' else 'main', run_attempt=1,
+        head_branch='other' if case=='wrong_branch' else 'main', run_attempt=2 if case=="rerun" else 1,
         head_repository=dict(full_name=os.environ['GH_REPO']), head_sha=os.environ['GITHUB_SHA'],
         conclusion='failure' if case=='failed' else 'success')))
 elif args[:3] == ['run', 'download', '456']:
@@ -445,12 +433,11 @@ else:
 ''')
         subprocess.run(['bash', '-ec', candidate_step['run']], cwd=base, env=env, check=True)
         outputs = dict(line.split('=', 1) for line in (base / 'output').read_text().splitlines())
-        env.update(REVISION=outputs['revision'], DIGEST=outputs['digest'])
-        subprocess.run(['bash', '-ec', register['run']], cwd=base, env=env, check=True)
+        assert outputs['key'] == env['CANDIDATE']
         if case == 'changed':
             image.write_bytes(b'other image')
         if case == 'wrong_number':
-            env['CANDIDATE'] = 'r27'
+            env['CANDIDATE'] = 'r27-456-1'
         if case == 'invalid':
             env['CANDIDATE'] = 'r26-rc1'
         result = subprocess.run(['bash', str(project / 'scripts/download-candidate.sh')],
