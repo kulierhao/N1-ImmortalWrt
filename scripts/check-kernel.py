@@ -62,6 +62,17 @@ needed = {'CONFIG_BLK_DEV_LOOP': 'loop', 'CONFIG_NF_TABLES': 'nf_tables', 'CONFI
 # Evaluate optional network packages against the shipped Flippy kernel, not the
 # generic APK kernel. A package record alone cannot supply BPF hooks or BTF.
 network_modules = {
+    'docker': {
+        'VETH': 'veth', 'BRIDGE': 'bridge', 'BRIDGE_NETFILTER': 'br_netfilter',
+        'OVERLAY_FS': 'overlay', 'IP_VS': 'ip_vs', 'IP_VS_RR': 'ip_vs_rr',
+        'NFT_COMPAT': 'nft_compat', 'NF_NAT': 'nf_nat',
+        'IP_NF_NAT': 'iptable_nat', 'IP6_NF_NAT': 'ip6table_nat',
+        'IP_NF_FILTER': 'iptable_filter', 'IP6_NF_FILTER': 'ip6table_filter',
+        'NETFILTER_XT_MATCH_PHYSDEV': 'xt_physdev',
+        'NETFILTER_XT_MATCH_ADDRTYPE': 'xt_addrtype',
+        'NETFILTER_XT_MATCH_CONNTRACK': 'xt_conntrack',
+        'NETFILTER_XT_TARGET_MASQUERADE': 'xt_MASQUERADE',
+    },
     'wireguard': {
         'WIREGUARD': 'wireguard', 'NET_UDP_TUNNEL': 'udp_tunnel',
     },
@@ -78,6 +89,8 @@ network_modules = {
     },
 }
 network_builtins = {
+    'docker': ('NAMESPACES', 'NET_NS', 'PID_NS', 'UTS_NS', 'IPC_NS', 'CGROUPS',
+               'CGROUP_PIDS', 'CGROUP_BPF', 'MEMCG', 'SECCOMP', 'SECCOMP_FILTER'),
     'wireguard': ('IPV6',),
     'dae': ('BPF', 'BPF_SYSCALL', 'BPF_JIT', 'CGROUPS', 'KPROBES', 'KPROBE_EVENTS',
             'NET_INGRESS', 'NET_EGRESS', 'NET_CLS_ACT', 'BPF_STREAM_PARSER',

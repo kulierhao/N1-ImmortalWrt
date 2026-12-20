@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
         'CONFIG_TUN=y\nCONFIG_DUMMY=m\n')
     modules = root/'lib/modules/test/kernel'
     for module in ('drivers/net/dummy', 'net/netfilter/nft_socket',
-                   'drivers/net/wireguard/wireguard', 'net/sched/cls_bpf',
+                   'drivers/net/wireguard/wireguard', 'net/sched/cls_bpf', 'net/bridge/br_netfilter',
                    'net/ipv4/netfilter/nf_socket_ipv4', 'net/ipv6/netfilter/nf_socket_ipv6'):
         path = modules/(module + '.ko')
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,6 +112,7 @@ with tempfile.TemporaryDirectory() as tmp:
     audit.write_text(json.dumps({'kernel': 'test', 'boot_sha256': boot_hashes,
                                 'core': {'module_sha256': {'dummy.ko': digest}}, 'network': {
         'wireguard': {'issues': [], 'module_sha256': {'wireguard.ko': digest}},
+        'docker': {'issues': [], 'module_sha256': {'br_netfilter.ko': digest}},
         'dae': {'issues': [], 'module_sha256': {'cls_bpf.ko': digest}},
     }}))
     command = [sys.executable, '-c', verify, factory/'rootfs.tar.gz', factory/'boot.tar.gz', boot, root, 'test', audit]
@@ -133,6 +134,7 @@ with tempfile.TemporaryDirectory() as tmp:
     shutdown.symlink_to('../init.d/umount')
     for path, invalid in [(modules/'drivers/net/dummy.ko', b'vermagic=wrong SMP'),
                           (modules/'net/netfilter/nft_socket.ko', b'vermagic=test SMP changed'),
+                          (modules/'net/bridge/br_netfilter.ko', b'corrupt'),
                           (modules/'drivers/net/wireguard/wireguard.ko', b'vermagic=test SMP bad'),
                           (modules/'net/sched/cls_bpf.ko', b'vermagic=test SMP bad'),
                           (load/'34-dummy', b'dummy\n')]:

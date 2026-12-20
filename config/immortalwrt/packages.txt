@@ -15,5 +15,11 @@ kmod-sched-core
 kmod-sched-bpf
 kmod-xdp-sockets-diag
 kmod-veth
+# DockerMan on firewall4. NAT6 pulls in IPv4 NAT and ip6tables.
+kmod-ipt-nat6
+kmod-ipt-extra
+kmod-ipt-physdev
+kmod-nf-ipvs
+kmod-nft-compat
 coremark
 autocore

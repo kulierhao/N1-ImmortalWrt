@@ -93,7 +93,7 @@ with tarfile.open(sys.argv[1]) as archive:
     audit = json.loads(Path(sys.argv[6]).read_text())
     assert audit['kernel'] == release
     expected = dict(audit['core']['module_sha256'])
-    for group in ('wireguard', 'dae'):
+    for group in ('wireguard', 'dae', 'docker'):
         feature = audit['network'][group]
         assert not feature['issues'], feature['issues']
         expected.update(feature['module_sha256'])

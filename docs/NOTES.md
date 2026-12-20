@@ -24,6 +24,8 @@
 | dae | `luci-app-dae` |
 | daed | `luci-app-daed` |
 
+自 `r26` 起，固件包含 Docker 所需的内核依赖。可在 LuCI「系统 → 软件包」中更新软件包列表后安装 `luci-app-dockerman`。Docker 服务及管理界面默认未安装。安装前请确认设备有足够的可用空间。
+
 固件采用 Flippy 内核，默认禁用通用内核模块源。若提示缺少 `kmod-*`，请勿强制安装与当前内核不匹配的模块。
 
 ## 备份与配置迁移

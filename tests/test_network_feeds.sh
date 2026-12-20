@@ -20,15 +20,15 @@ mkdir -p "$work/root" "$work/cache"
 apk=("$ib/staging_dir/host/bin/apk" --root "$work/root" --keys-dir "$ib/keys"
      --arch "$arch" --cache-dir "$work/cache" --no-logfile)
 mapfile -t kmods < <(awk '$1 ~ /^kmod-/ { print $1 }' config/common.packages config/immortalwrt/packages.txt)
-"${apk[@]}" --repositories-file "$ib/repositories" add --usermode --initdb --no-scripts ip-full ca-bundle "${kmods[@]}"
+"${apk[@]}" --repositories-file "$ib/repositories" add --usermode --initdb --no-scripts ip-full ca-bundle firewall4 btrfs-progs "${kmods[@]}"
 "$ib/staging_dir/host/bin/apk" --root "$work/root" --no-network query --installed --from installed \
     --fields name --format json '*' | jq -r '.[].name' > "$work/manifest"
 python3 scripts/network_deps.py "$work/root" "$work/manifest"
-echo 'Optional kmods present, no optional applications or new boot entries'
+echo 'Optional kmods present, no optional applications or unexpected boot entries'
 # The device cannot fetch generic kernel modules. Verify add-on installation
 # plans with that repository disabled, without installing any of the apps.
 status=0
-for app in luci-proto-wireguard luci-app-dae luci-app-daed; do
+for app in luci-proto-wireguard luci-app-dae luci-app-daed dockerd luci-app-dockerman; do
     echo "Checking $app without the generic kmods feed"
     "${apk[@]}" --repositories-file "$work/runtime.list" add --usermode --simulate --no-scripts "$app" || status=1
 done
