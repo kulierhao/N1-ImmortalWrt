@@ -9,6 +9,7 @@ image_loop=''
 image_root=''
 image_boot=''
 root_mounted=0
+factory_files=(boot-files.sha256 boot-mode boot.tar.gz rootfs.tar.gz system-files.sha256 SHA256SUMS)
 die() {
     printf 'N1_ERROR: %s\n' "$*" >&2
     if [[ -n "${worker_error:-}" ]]; then
@@ -80,8 +81,16 @@ close_image() {
     fi
 }
 
+require_shared_space() {
+    local required=$1 free
+    free=$(df -Pk "$stage" | awk 'NR==2 {print $4}') || die '无法读取共享分区剩余空间'
+    [[ "$free" =~ ^[0-9]+$ ]] || die '无法读取共享分区剩余空间'
+    (( free*1024 >= required )) ||
+        die "共享分区空间不足。至少需要 $(((required+1048575)/1048576)) MiB，当前可用 $((free/1024)) MiB。"
+}
+
 expand_image() {
-    local bytes size free
+    local bytes size
     size=$(stat -c %s "$upload")
     [[ $size -gt 18 ]] || die '固件文件不完整'
     # The generated N1 image is below 2 GiB. ISIZE plus RLIMIT_FSIZE bounds
@@ -90,8 +99,7 @@ expand_image() {
     [[ "$bytes" =~ ^[0-9]+$ && $bytes -ge 536870912 && $bytes -le 2147483648 ]] || die '固件镜像大小不受支持'
     rm -f "$stage/image.img"
     sync
-    free=$(df -Pk "$stage" | awk 'NR==2 {printf "%.0f",$4*1024}')
-    [[ $free -gt $((bytes+268435456)) ]] || die '共享分区空间不足，请先清理文件'
+    require_shared_space "$((bytes+268435456))"
     (ulimit -c 0; ulimit -f "$((bytes/1024+1))"; gzip -dc "$upload" >"$stage/image.img") || die '固件解压或完整性检查失败'
     [[ $(stat -c %s "$stage/image.img") == "$bytes" ]] || die '固件解压大小不匹配'
 }
@@ -144,7 +152,7 @@ validate_payload() {
     [[ -d "$payload" && ! -L "$payload" ]] || die '固件缺少出厂系统文件'
     [[ $(wc -l <"$payload/SHA256SUMS") == 5 &&
        $(awk '{print $2}' "$payload/SHA256SUMS" | LC_ALL=C sort) == $'boot-files.sha256\nboot-mode\nboot.tar.gz\nrootfs.tar.gz\nsystem-files.sha256' ]] || die '出厂文件校验清单不正确'
-    for name in SHA256SUMS boot-files.sha256 boot-mode boot.tar.gz rootfs.tar.gz system-files.sha256; do
+    for name in "${factory_files[@]}"; do
         [[ -f "$payload/$name" && ! -L "$payload/$name" ]] || die '出厂文件不完整'
     done
     (cd "$payload"; sha256sum -c SHA256SUMS >&2) || die '出厂文件校验失败'
@@ -166,16 +174,31 @@ validate_payload() {
     done
     rootbytes=$(tar -tvzf "$payload/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
     bootbytes=$(tar -tvzf "$payload/boot.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')
-    check_capacity
+    check_capacity "${1:-upgrade}"
 }
 
 check_capacity() {
-    local targetbytes bootfree free
+    local targetbytes boot_total boot_used usage required name size
     targetbytes=$(lsblk -bdn -o SIZE "$target")
-    bootfree=$(df -Pk /boot | awk 'NR==2 {printf "%.0f",$2*1024}')
-    [[ $targetbytes -gt $((rootbytes+268435456)) && $bootfree -gt $((bootbytes+8388608)) ]] || die '目标分区容量不足'
-    free=$(df -Pk "$stage" | awk 'NR==2 {printf "%.0f",$4*1024}')
-    [[ $free -gt $((bootbytes*2+268435456)) ]] || die '共享分区不足以暂存和备份启动文件'
+    usage=$(df -Pk /boot | awk 'NR==2 {print $2, $3}') || die '无法读取启动分区容量'
+    read -r boot_total boot_used <<<"$usage"
+    [[ "$boot_total" =~ ^[0-9]+$ && "$boot_used" =~ ^[0-9]+$ &&
+       $targetbytes -gt $((rootbytes+268435456)) && $((boot_total*1024)) -gt $((bootbytes+8388608)) ]] ||
+        die '目标分区容量不足'
+    # Reserve space for new BOOT and filesystem overhead. Existing backups
+    # remain in place until their replacements have been verified.
+    required=$((bootbytes + 268435456))
+    if [[ "$1" != staged ]]; then
+        required=$((required + boot_used*1024))
+        # Reset links files already on P4, while upgrade copies from the image.
+        if [[ "$1" != reset ]]; then
+            for name in "${factory_files[@]}"; do
+                size=$(stat -c %s "$payload/$name") || die '无法读取出厂归档大小'
+                required=$((required + size))
+            done
+        fi
+    fi
+    require_shared_space "$required"
 }
 
 inspect() {
@@ -212,9 +235,9 @@ reuse_image() {
         die '文件在校验后发生变化，请重新上传'
     version=${cache[4]}; commit=${cache[5]}
     rootbytes=${cache[6]}; bootbytes=${cache[7]}
-    check_capacity
     mount_image
     [[ ${cache[2]} == "$(file_stamp "$stage/image.img")" ]] || die '暂存镜像已变化，请重新上传固件'
+    check_capacity upgrade
 }
 
 check_software() {
@@ -387,24 +410,25 @@ check_running_boot() {
 # Keep one archive per root slot. Only replace project files for the
 # inactive slot. The running root holds a separate copy of its manifest.
 store_factory() {
-    local dest=$stage/factory-$inactive name tmp
+    local dest=$stage/factory-$inactive pending=$stage/next/factory name
     [[ -d "$payload" && ! -L "$payload" && ! -L "$dest" ]] || die '出厂归档目录无效'
-    mkdir -p "$dest"
-    for name in SHA256SUMS boot-files.sha256 boot-mode boot.tar.gz rootfs.tar.gz system-files.sha256; do
+    mkdir "$pending"
+    for name in "${factory_files[@]}"; do
         [[ -f "$payload/$name" && ! -L "$payload/$name" ]] || die '出厂归档不完整'
         [[ ! -L "$dest/$name" && ! -d "$dest/$name" ]] || die '出厂归档路径无效'
-        # A reset reuses the exact same files on P4. Subsequent upgrades
-        # replace directory entries and never truncate a shared inode.
         if [[ "$1" == reset ]]; then
-            [[ "$payload/$name" -ef "$dest/$name" ]] ||
-                ln -f "$payload/$name" "$dest/$name" || die '无法保存出厂归档'
-            continue
+            ln "$payload/$name" "$pending/$name" || die '无法保存出厂归档'
+        else
+            cp "$payload/$name" "$pending/$name" || die '无法保存出厂归档，请检查共享分区剩余空间'
         fi
-        tmp=$(mktemp "$dest/.copy.XXXXXX")
-        if ! cp "$payload/$name" "$tmp" || ! mv -f "$tmp" "$dest/$name"; then
-            rm -f "$tmp"
-            die '无法保存出厂归档，请检查共享分区剩余空间'
-        fi
+    done
+    if [[ "$1" != reset ]]; then
+        (cd "$pending"; sha256sum -c SHA256SUMS >&2) || die '出厂归档写入校验失败'
+    fi
+    check_capacity staged
+    mkdir -p "$dest"
+    for name in "${factory_files[@]}"; do
+        [[ "$pending/$name" -ef "$dest/$name" ]] || mv -f "$pending/$name" "$dest/$name"
     done
     payload=$dest
 }
@@ -417,7 +441,7 @@ reset_payload() {
         die '当前系统缺少出厂归档'
     [[ $(sha256sum <"$manifest") == "$(sha256sum <"$payload/SHA256SUMS")" ]] ||
         die '出厂归档与当前固件不匹配'
-    validate_payload
+    validate_payload reset
 }
 
 install() {
@@ -435,10 +459,15 @@ install() {
     set_phase preparing
     prepare_software "$keep"
     [[ "$keep" != keep ]] || preserve
+    check_capacity "$expected"
     set_phase writing
-    rm -rf "$bootbackup"; mkdir "$bootbackup"
-    tar -cpf "$bootbackup/boot.tar" -C /boot . || die '创建原启动文件备份失败，已停止升级'
-    echo "$root" >"$bootbackup/root-device"
+    [[ ! -L "$bootbackup" && ! -d "$bootbackup/boot.tar" && ! -d "$bootbackup/root-device" ]] || die '启动备份目录无效'
+    mkdir -p "$bootbackup"
+    local next=$stage/next/boot-backup
+    mkdir "$stage/next" "$next"
+    tar -cpf "$next/boot.tar" -C /boot . || die '创建原启动文件备份失败，已停止升级'
+    tar -df "$next/boot.tar" -C /boot . || die '启动文件备份校验失败'
+    echo "$root" >"$next/root-device"
     # Refuse any nested mount; unmount the one ordinary automount only.
     local mounts
     mounts=$(n1_mountpoints "$target") || die '无法核验备用分区挂载状态'
@@ -447,10 +476,8 @@ install() {
         n1_unmount_device "$target" || die '备用分区卸载失败'
     fi
     store_factory "$expected"
-    if [[ "$expected" != reset ]]; then
-        (cd "$payload"; sha256sum -c SHA256SUMS >&2) || die '出厂归档写入校验失败'
-    fi
-    check_capacity
+    mv -f "$next/boot.tar" "$bootbackup/boot.tar"
+    mv -f "$next/root-device" "$bootbackup/root-device"
     mkdir -p "$mp"
     local uuid
     uuid=$(uuidgen)
@@ -627,7 +654,7 @@ finish() {
         if [[ $result != 0 || ${retain_image:-0} != 1 ]]; then
             rm -f -- "$stage/image.img" "$stage/image-cache" || cleanup_ok=0
         fi
-        rm -rf -- "$stage/prepared-root" "$stage/new-boot" || cleanup_ok=0
+        rm -rf -- "$stage/prepared-root" "$stage/new-boot" "$stage/next" || cleanup_ok=0
         rm -f -- "$stage/settings.tar.gz" "$stage/root.shadow" "$stage/settings.scan" || cleanup_ok=0
     fi
     if [[ $cleanup_ok != 1 ]]; then
@@ -679,7 +706,7 @@ run_worker() {
     local old_root=$root old_stage=$stage
     (layout "$1"; [[ "$root" == "$old_root" && "$stage" == "$old_stage" &&
         "$(stat -c '%d:%i' "$stage")" == "$stage_id" ]])
-    rm -rf "$stage/prepared-root"
+    rm -rf "$stage/prepared-root" "$stage/next"
     if [[ "$1" == check ]]; then
         check_image "$2" "$3"
     else
@@ -701,8 +728,9 @@ main() {
         prepare)
             check_running_boot
             rm -f "$stage/image.img" "$stage/image-cache"
+            rm -rf -- "$stage/next"
             echo idle >"$stage/state"
-            [[ $(df -Pk "$stage" | awk 'NR==2 {print $4}') -gt 786432 ]] || die '共享分区空间不足，请先清理文件'
+            require_shared_space "$((768*1024*1024))"
             echo "$upload"
             ;;
         discard)

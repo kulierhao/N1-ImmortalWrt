@@ -180,6 +180,20 @@ check_software() { package_count=0; }
     assert (stage / 'check-mode').read_text().strip() == 'keep'
     result = run('lsblk() { echo 1024; }; reuse_image "$3"', checksum(upload))
     assert result.returncode != 0, 'Reuse must recheck target capacity'
+    # At exactly 256 MiB reserve plus 1 MiB used on BOOT, only a
+    # hard-linked reset fits. A staged copy should not be counted twice.
+    budget = r"""
+df() { printf 'header\nfixture 4194304 1024 263168 1%% /fixture\n'; }
+rootbytes=1024; bootbytes=0; payload=$source_root/.factory
+"""
+    assert run(budget + 'check_capacity reset').returncode == 0
+    result = run(budget + 'require_shared_space $((768*1024*1024))')
+    assert result.returncode and '至少需要 768 MiB' in result.stderr
+    result = run(budget + 'check_capacity upgrade')
+    assert result.returncode != 0 and '当前可用 257 MiB' in result.stderr
+    assert run(budget + 'bootbytes=1048576; check_capacity staged').returncode == 0
+    assert run(budget + 'bootbytes=1; check_capacity reset').returncode != 0
+    assert run(budget + 'df() { return 1; }; check_capacity reset').returncode != 0
     boot_id.write_text('boot-id-2\n')
     assert run('reuse_image "$3"', checksum(upload)).returncode != 0, 'Reboot invalidates staged image'
     boot_id.write_text('boot-id-1\n')
@@ -328,6 +342,7 @@ unmount_loop_auto
     base_env = rootfiles[build_env_path]
     for mode in ['clean', 'reset', 'reset-corrupt', 'reset-mismatch', 'keep', 'keep-612', 'keep-package', 'keep-feed-conflict', 'keep-scan-error',
                  'package-failure', 'owner-failure', 'backup-failure',
+                 'reset-full', 'late-full', 'copy-failure', 'backup-verify',
                  'root-failure', 'fs-failure', 'boot-failure', 'boot-verify-failure', 'delete-failure',
                  'restore-failure', 'pending-restore', 'pending-reboot', 'reboot-failure', 'duplicate-root']:
         shutil.rmtree(live_boot, ignore_errors=True)
@@ -339,6 +354,10 @@ unmount_loop_auto
         write(live_boot / 'uEnv.txt', f'APPEND=root=UUID={old_uuid} rootfstype=btrfs\n')
         for name in ['new-root', 'new-boot', 'boot-backup']:
             shutil.rmtree(stage / name, ignore_errors=True)
+        if mode in ['backup-failure', 'backup-verify', 'reset-full', 'late-full', 'copy-failure']:
+            write(stage / 'boot-backup/boot.tar', 'last backup')
+            (stage / 'factory-3/SHA256SUMS').unlink(missing_ok=True)
+            write(stage / 'factory-3/SHA256SUMS', 'last manifest')
         if mode == 'pending-restore':
             write(stage / 'boot-backup/pending', '')
             write(stage / 'boot-backup/boot.tar', 'existing recovery archive')
@@ -359,6 +378,13 @@ unmount_loop_auto
 inactive=3; disk=fixture; root=old-root; lock=$stage/lock
 mkdir -p "$lock"
 oldroot=$6; mode=$7
+if [[ "$mode" == reset-full || "$mode" == late-full ]]; then
+    df() {
+        local available=4194304
+        if [[ "$mode" == reset-full || -f "$stage/next/factory/SHA256SUMS" ]]; then available=262144; fi
+        printf 'header\nfixture 4194304 1024 %s 1%% /fixture\n' "$available"
+    }
+fi
 uuidgen() { echo new-root-uuid; }
 find() {
     if [[ "$mode" == keep-scan-error && "$1" == "$oldroot/etc/config" ]]; then
@@ -392,6 +418,7 @@ chroot() {
     echo 'cron enable' >>"$stage/calls"
 }
 tar() {
+    if [[ "$mode" == backup-verify && "$1" == -df && "$2" == */next/boot-backup/boot.tar ]]; then return 16; fi
     if [[ "$mode" == backup-failure && "$1" == -cpf && "$2" == */boot-backup/boot.tar ]]; then return 16; fi
     if [[ "$mode" == root-failure && "$1" == -xzpf && "$2" == "$payload/rootfs.tar.gz" ]]; then return 17; fi
     if [[ "$mode" == restore-failure && "$1" == -xpf && "$2" == */boot-backup/boot.tar ]]; then
@@ -401,6 +428,7 @@ tar() {
     command tar "$@"
 }
 cp() {
+    if [[ "$mode" == copy-failure && "$2" == */next/factory/rootfs.tar.gz ]]; then return 22; fi
     if [[ "$1" == -R ]]; then
         if [[ "$mode" == boot-failure || "$mode" == restore-failure ]]; then return 18; fi
         if [[ "$mode" == boot-verify-failure ]]; then
@@ -464,7 +492,14 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
         if mode.startswith('reset'):
             assert result.stdout.strip() == '192.168.2.253', result.stderr
             assert (work / 'user-file').read_text() == 'userdata\n'
-        if mode in ['reset-corrupt', 'reset-mismatch', 'package-failure', 'owner-failure', 'keep-feed-conflict', 'keep-scan-error', 'backup-failure',
+        assert not (stage / 'next').exists()
+        if mode in ['backup-failure', 'backup-verify', 'reset-full', 'late-full', 'copy-failure']:
+            assert (stage / 'boot-backup/boot.tar').read_text() == 'last backup'
+            assert (stage / 'factory-3/SHA256SUMS').read_text() == 'last manifest'
+            if mode in ['late-full', 'reset-full']:
+                assert '共享分区空间不足' in (stage / 'error').read_text(), result.stderr
+        if mode in ['reset-full', 'late-full', 'copy-failure', 'backup-verify',
+                    'reset-corrupt', 'reset-mismatch', 'package-failure', 'owner-failure', 'keep-feed-conflict', 'keep-scan-error', 'backup-failure',
                     'pending-restore', 'pending-reboot']:
             assert result.returncode != 0
             assert not (stage / 'calls').exists(), 'Preflight failure must precede formatting'
