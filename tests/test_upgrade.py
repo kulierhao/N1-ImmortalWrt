@@ -278,6 +278,13 @@ unmount_loop_auto
     selection = selection.replace('/etc/shadow', '"$oldroot"/etc/shadow').replace('-C / --', '-C "$oldroot" --')
     selection = selection.replace('-C / -T', '-C "$oldroot" -T')
     runtime.write_text(runtime_source[:start] + selection + runtime_source[end:])
+    homeproxy_files = [
+        'etc/homeproxy/certs/client.key', 'etc/homeproxy/ruleset/local.srs',
+        'etc/homeproxy/rules/custom.json', 'etc/homeproxy/userlist',
+        'etc/homeproxy/userlist.txt', 'etc/homeproxy/resources/proxy_list.txt',
+    ]
+    for path in homeproxy_files:
+        write(oldroot / path, 'original ' + path)
     for name, content in {
         'etc/config/network': 'custom network\n',
         'etc/config/homeproxy': 'custom DNS\n',
@@ -477,6 +484,8 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
                 assert not (installed / preset_path).exists(), 'Preserved LAN settings must not be reset at first boot'
                 assert (installed / 'etc/config/extra-app').read_text() == 'extra settings\n'
                 assert (installed / 'etc/extra-app.conf').read_text() == 'registered settings\n'
+                for path in homeproxy_files:
+                    assert (installed / path).read_text() == 'original ' + path
                 assert (installed / 'etc/homeproxy/resources/direct_list.txt').read_text() == 'custom rule\n'
                 assert (installed / 'etc/hosts').read_text() == 'custom host\n'
                 assert (installed / 'etc/apk/keys/official.pem').read_text() == 'new key'
@@ -491,6 +500,8 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
                     assert (installed / 'usr/bin/extra-app').read_text() == 'restored\n'
                     assert 'attributes' in calls
             else:
+                for path in homeproxy_files:
+                    assert not (installed / path).exists()
                 assert 'cron enable' not in calls
                 assert 'root::' in (installed / 'etc/shadow').read_text()
                 assert (installed / preset_path).is_file(), 'Clean upgrades run the new first-boot preset'

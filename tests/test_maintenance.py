@@ -121,6 +121,16 @@ else: sys.exit(1)
         with tarfile.open(location/'openwrt_config.tar.gz','w:gz') as archive:
             data=value.encode();member=tarfile.TarInfo('./etc/config/network');member.size=len(data)
             archive.addfile(member,io.BytesIO(data))
+    # A valid upload can still fail during extraction. Keep both originals.
+    incoming = uploaded / 'openwrt_config.tar.gz'
+    before = incoming.read_bytes()
+    tool('tar', '#!/bin/sh\n[ "$1" != xzpf ] || exit 1\nexec /usr/bin/tar "$@"\n')
+    r = subprocess.run(['bash', '-c', runner], env={**settings, 'BACKUP_NAME': incoming.name},
+                       capture_output=True)
+    assert r.returncode and not (base / 'reboot').exists()
+    assert incoming.read_bytes() == before and (backup / 'config.tar.gz').read_bytes() == last_good
+    assert not list(backup.glob('config.tar.gz.*'))
+    (tools / 'tar').unlink()
     r=subprocess.run(['bash','-c',runner],env={**settings,'N1_BACKUP_NO_REBOOT':'1','BACKUP_NAME':'openwrt_config.tar.gz'},capture_output=True,text=True)
     assert r.returncode==0,r.stderr
     assert (live/'etc/config/network').read_text()=='uploaded'
@@ -133,6 +143,41 @@ else: sys.exit(1)
     (backup/'config.tar.gz').write_bytes(b'corrupt')
     r=subprocess.run(['bash','-c',runner],env=settings,capture_output=True,text=True)
     assert r.returncode!=0 and not (base/'reboot').exists()
+    # Exercise the generated Flippy functions against a fresh simulated device.
+    defaults = (project / 'files/common/etc/amlogic_backup_list.conf').read_text()
+    policy = 'etc/amlogic_backup_list.conf'
+    paths = ['etc/config/homeproxy', 'etc/homeproxy/certs/client.key',
+             'etc/homeproxy/ruleset/local.srs', 'etc/homeproxy/rules/custom.json',
+             'etc/homeproxy/userlist', 'etc/homeproxy/userlist.txt',
+             'etc/homeproxy/resources/direct_list.txt', 'etc/homeproxy/resources/proxy_list.txt']
+    original = base / 'original'
+    fresh = base / 'fresh'
+    for path in paths + [policy, 'etc/homeproxy/resources/cache.bin']:
+        file = original / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(defaults + '# old device\n' if path == policy else 'sample ' + path)
+        file.chmod(0o600)
+    config = s[s.index('backup_list_conf='):s.index('\nerror_msg() {')]
+    config = config.replace('/etc/amlogic_backup_list.conf', str(original / policy))
+    subprocess.run(['bash', '-ec', header + config + block + '\nbackup'],
+                   env={**settings, 'LIVE': str(original)}, check=True, capture_output=True)
+    with tarfile.open(backup / 'config.tar.gz') as archive:
+        names = {item.removeprefix('./') for item in archive.getnames()}
+        assert not set(paths) - names, set(paths) - names
+        assert 'etc/homeproxy/resources/cache.bin' not in names
+        assert archive.extractfile('./' + policy).read() == (original / policy).read_bytes()
+    (fresh / 'etc').mkdir(parents=True)
+    current = defaults + '# fresh device\n'
+    (fresh / policy).write_text(current)
+    rules.write_text(current)
+    target = {**settings, 'LIVE': str(fresh), 'N1_BACKUP_NO_REBOOT': '1'}
+    result = subprocess.run(['bash', '-c', runner], env=target, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    for path in paths:
+        assert (fresh / path).read_bytes() == (original / path).read_bytes(), path
+        assert (fresh / path).stat().st_mode & 0o777 == 0o600, path
+    assert (fresh / policy).read_text() == current
+    assert not (base / 'reboot').exists()
 # Execute only the confirmation block: no device discovery or disk commands.
 s=(project/'files/common/usr/sbin/n1-install').read_text()
 a=s.index("printf '是否开始安装")

@@ -179,6 +179,7 @@ qemu-aarch64 -L "$root" "$root/usr/bin/sing-box" version > "$project/dist/sing-b
 [[ $(stat -c %s "$root/lib/u-boot/u-boot-2015-phicomm-n1.bin") == 4194304 ]]
 grep -Fq 'meson-gxl-s905d-phicomm-n1.dtb' "$temp/boot/uEnv.txt"
 backup_paths=(etc/homeproxy/certs/ etc/homeproxy/ruleset/
+              etc/homeproxy/rules etc/homeproxy/userlist etc/homeproxy/userlist.txt
               etc/homeproxy/resources/direct_list.txt etc/homeproxy/resources/proxy_list.txt)
 cmp "$project/files/common/etc/amlogic_backup_list.conf" "$root/etc/amlogic_backup_list.conf"
 if grep -Eiq 'docker|adguardhome|openclash|transmission' "$root/usr/sbin/openwrt-backup"; then

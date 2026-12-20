@@ -51,6 +51,8 @@
   "Restore this N1 configuration archive and reboot?": "确定恢复此配置归档并重启设备吗？",
   "Restoring configuration…": "正在恢复配置…",
   "Device will reboot after restoration.": "配置恢复后设备将自动重启。",
+  "Keep at least one backup path.": "请至少保留一条备份路径。",
+  "The backup list has changed. Reload the page and try again.": "备份清单已更改，请刷新页面后重试。",
   "Cannot read backup list": "无法读取备份清单",
   "Download an N1 configuration archive (not a full firmware image).": "下载当前系统配置的备份归档。",
   "Restore an N1 configuration archive.": "上传备份归档以恢复系统配置。",

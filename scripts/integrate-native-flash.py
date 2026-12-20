@@ -98,11 +98,27 @@ def integrate_view(source):
 \t\t\t]);
 \t\t}).catch(function(e) { ui.addNotification(null, E('p', {}, String(e))); });
 \t},
-\thandleBackupSave(m, ev) {
-\t\treturn m.save(function() {
-\t\t\treturn fs.write('/etc/amlogic_backup_list.conf',
-\t\t\t\tmapdata.config.editlist.trim().replace(/\\r\\n/g, '\\n') + '\\n');
-\t\t});
+\tasync handleBackupSave(m, ev) {
+\t\tif (isReadonlyView || m.backupSaving || typeof m.backupSource !== 'string')
+\t\t\treturn;
+\t\tconst value = m.backupField.formvalue('config') || '';
+\t\tif (!value.split('\\n').some(line => line.split('#', 1)[0].trim()))
+\t\t\treturn ui.addNotification(null, E('p', {}, _('Keep at least one backup path.')));
+\t\tconst text = value.trim().replace(/\\r\\n/g, '\\n') + '\\n';
+\t\tm.backupSaving = true;
+\t\ttry {
+\t\t\tconst current = await fs.read('/etc/amlogic_backup_list.conf');
+\t\t\tif (current !== m.backupSource)
+\t\t\t\tthrow new Error(_('The backup list has changed. Reload the page and try again.'));
+\t\t\tawait fs.write('/etc/amlogic_backup_list.conf', text);
+\t\t\tm.backupSource = text;
+\t\t}
+\t\tcatch (e) {
+\t\t\tui.addNotification(null, E('p', {}, String(e)));
+\t\t}
+\t\tfinally {
+\t\t\tm.backupSaving = false;
+\t\t}
 \t},
 ''')
     source = replace_between(source, "\trender([p_fstat, hostname, procmtd, procpart, procmounts])", "\thandleSaveApply: null", '''
@@ -147,7 +163,7 @@ def integrate_view(source):
 \t\t\t\t\t\tE('button', {
 \t\t\t\t\t\t\t'class': 'cbi-button cbi-button-save',
 \t\t\t\t\t\t\t'click': ui.createHandlerFn(view, 'handleBackupSave', this.map),
-\t\t\t\t\t\t\t'disabled': isReadonlyView || null
+\t\t\t\t\t\t\t'disabled': isReadonlyView || typeof m.backupSource !== 'string' || null
 \t\t\t\t\t\t}, [ _('Save') ])
 \t\t\t\t\t]));
 \t\t\t\t\treturn node;
@@ -158,10 +174,17 @@ def integrate_view(source):
 \t\to.inputtitle = _('Open list...');
 \t\to.onclick = L.bind(this.handleBackupList, this);
 \t\to = s.option(form.TextValue, 'editlist');
-\t\to.forcewrite = true;
+\t\tm.backupField = o;
 \t\to.rows = 30;
-\t\to.load = function(section_id) {
-\t\t\treturn L.resolveDefault(fs.read('/etc/amlogic_backup_list.conf'), '');
+\t\to.load = async function() {
+\t\t\tm.backupSource = null;
+\t\t\tconst text = await L.resolveDefault(fs.read('/etc/amlogic_backup_list.conf'), null);
+\t\t\tif (typeof text === 'string') {
+\t\t\t\tm.backupSource = text;
+\t\t\t\treturn text;
+\t\t\t}
+\t\t\tui.addNotification(null, E('p', {}, _('Cannot read backup list')));
+\t\t\treturn '';
 \t\t};
 \t\treturn m.render();
 \t},
