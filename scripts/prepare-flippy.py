@@ -34,6 +34,9 @@ trap '[ -z "${TEMP_DIR:-}" ] || detach_loopdev' EXIT
 p.write_text(s)
 p = upstream / 'public_funcs'
 s = p.read_text()
+# The USB root mount, boot arguments and both fstab files share this setting.
+assert s.count('export ZSTD_LEVEL=6\n') == 1, 'Unknown Flippy root compression setting'
+s = s.replace('export ZSTD_LEVEL=6\n', 'export ZSTD_LEVEL=1\n')
 assert s.count('losetup -D') == 2
 s = s.replace('    losetup -D', '    : # N1: never detach unrelated loop devices', 1)
 # Replace cleanup with a scoped version; never unmount a build host's other disks.

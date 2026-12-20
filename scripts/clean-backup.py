@@ -5,6 +5,9 @@ import sys
 p = Path(sys.argv[1])
 s = p.read_text()
 s = s.replace('#!/bin/bash\n', '#!/bin/bash\n# SPDX-FileCopyrightText: 2026 SpadesV (backup checks)\n', 1)
+# gen_fstab regenerates the /rom mount entry independently of the installer.
+assert s.count('ZSTD_LEVEL=6\n') == 1, 'Unknown backup root compression setting'
+s = s.replace('ZSTD_LEVEL=6\n', 'ZSTD_LEVEL=1\n')
 a = s.index('# Customize backup list\n')
 b = s.index('\nerror_msg() {', a)
 s = s[:a] + '''# Project configuration paths; no generic application defaults.

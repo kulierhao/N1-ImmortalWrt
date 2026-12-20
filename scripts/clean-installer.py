@@ -34,6 +34,7 @@ fi
 [[ "$EMMC_DEVPATH" == "${N1_EMMC_DEVICE:?}" ]] || error_msg "目标 eMMC 与确认设备不一致"
 [[ "$(cat /var/lock/n1-install/target 2>/dev/null)" == "$EMMC_NAME" ]] || error_msg "安装自动挂载保护未启用"
 ''')
+    replace('ZSTD_LEVEL="6"\n', 'ZSTD_LEVEL="1"\n')
     # Keep the original partition layout, but never guess by mountpoint names.
     a = source.index('swapoff -a\n')
     b = source.index('# Delete old partition if exists', a)

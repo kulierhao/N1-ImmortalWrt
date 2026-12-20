@@ -17,6 +17,10 @@ with tempfile.TemporaryDirectory() as tmp:
     # Match Flippy's trimmed rootfs, where an unused /opt is absent.
     for name in ['root','etc','bin','sbin','lib','usr','www']:(root/name).mkdir()
     (root/'etc/rc.d').mkdir()
+    (root/'etc/config').mkdir()
+    (root/'etc/fstab').write_text('UUID=test / btrfs compress=zstd:1 0 1\n')
+    (root/'etc/config/fstab').write_text("config mount\n option target '/rom'\n option options 'compress=zstd:1'\n")
+    (boot/'uEnv.txt').write_text('APPEND=root=UUID=test rootflags=compress=zstd:1\n')
     shutdown = root/'etc/rc.d/K90umount'
     shutdown.symlink_to('../init.d/umount')
     files=['etc/init.d/umount', 'etc/apk/world', 'etc/n1-build/build.env', 'etc/uci-defaults/zz-spadesv-n1',
@@ -104,7 +108,7 @@ with tempfile.TemporaryDirectory() as tmp:
     audit = Path(tmp) / 'kernel-audit.json'
     digest = hashlib.sha256(b'vermagic=test SMP').hexdigest()
     boot_hashes = {str(p.relative_to(boot)): hashlib.sha256(p.read_bytes()).hexdigest()
-                   for p in boot.rglob('*') if p.is_file()}
+                   for p in boot.rglob('*') if p.is_file() and p.name != 'uEnv.txt'}
     audit.write_text(json.dumps({'kernel': 'test', 'boot_sha256': boot_hashes,
                                 'core': {'module_sha256': {'dummy.ko': digest}}, 'network': {
         'wireguard': {'issues': [], 'module_sha256': {'wireguard.ko': digest}},
@@ -112,6 +116,12 @@ with tempfile.TemporaryDirectory() as tmp:
     }}))
     command = [sys.executable, '-c', verify, factory/'rootfs.tar.gz', factory/'boot.tar.gz', boot, root, 'test', audit]
     subprocess.run(command, check=True)
+    for file in (root/'etc/fstab', root/'etc/config/fstab', boot/'uEnv.txt'):
+        saved = file.read_text()
+        file.write_text(saved.replace('zstd:1', 'zstd:6'))
+        rejected = subprocess.run(command, capture_output=True, text=True)
+        assert rejected.returncode and file.name in rejected.stderr
+        file.write_text(saved)
     for name in ('zImage', 'uInitrd', 'dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb'):
         original = (boot/name).read_bytes()
         (boot/name).write_bytes(b'wrong upstream boot file')
