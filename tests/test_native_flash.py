@@ -132,7 +132,8 @@ assert ordered['admin/system/flash'] == {'order': 70}
 runtime = r'''
 const assert = require('node:assert/strict');
 const { flash, upgrade } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-const n1Upgrade = new Function('baseclass', upgrade)({ extend: x => x });
+const n1Upgrade = new Function('baseclass', 'document', upgrade)({ extend: x => x }, { documentElement: { lang: 'en' } });
+assert.equal(n1Upgrade.commandEnv().N1_LANG, 'en');
 async function test(code, reject, restored = '', expectedHosts = []) {
     const notifications = [];
     const reconnects = [];

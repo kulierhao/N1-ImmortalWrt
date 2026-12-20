@@ -61,7 +61,8 @@ with tempfile.TemporaryDirectory() as tmp:
     key,plural,start,length=next(e for e in entries if e[0]==m.sfh(b'Firmware Maintainer'))
     assert plural==1 and blob[start:start+length].decode()=='固件维护'
     messages = {key: blob[start:start+length].decode() for key, _, start, length in entries}
-    assert messages[m.sfh(b'Version')] == '版本'
+    for official in ('Firmware Version', 'Reset to defaults', 'Perform reset', 'Rebooting…'):
+        assert m.sfh(official.encode()) not in messages
     assert messages[m.sfh(b'Additional packages are reinstalled during the upgrade when selected.')] == \
         '勾选后，升级时会重新安装额外软件包。'
     assert messages[m.sfh(b'If cleared, use the new firmware defaults without keeping the current password or additional packages.')] == \

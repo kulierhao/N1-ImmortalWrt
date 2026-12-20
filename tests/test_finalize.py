@@ -74,6 +74,9 @@ for mode in (0, 1):
         def write(path, data):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+        for name in ('usr/sbin/n1-install', 'usr/libexec/n1/backup', 'usr/libexec/n1/upgrade',
+                     'usr/libexec/n1/packages.sh'):
+            write(root / name, (project / 'files/common' / name).read_bytes())
         write(root / 'etc/config/homeproxy', b'fixture\n')
         write(root / 'etc/n1-build/fixture', b'')
         write(root / 'etc/fstab', b'fixture-uuid\n')
@@ -120,6 +123,17 @@ if [ "$action" = disable ]; then rm -f "$TEST_RC"/K??"${initscript##*/}"; fi
              patch.object(sys, 'argv', ['finalize', str(root), str(boot), str(packit), 'fixture-uuid']), \
              patch('os.chown'):
             runpy.run_path(str(fixture / 'scripts/finalize-flippy.py'), run_name='__main__')
+        # Exercise finalized scripts without accessing a device or starting a reset.
+        for lang, usage, cancel in [('zh-cn', '用法：emmc', '已取消。'),
+                                    ('en_US', 'Usage: emmc', 'Cancelled.')]:
+            env = dict(os.environ, N1_LANG=lang)
+            invalid = subprocess.run(['sh', str(root / 'usr/sbin/n1-install'), '--invalid'],
+                                     env=env, text=True, capture_output=True)
+            assert invalid.returncode and usage in invalid.stderr, invalid.stderr
+            firstboot = (root / 'sbin/firstboot').read_text()
+            result = subprocess.run(['bash', '-c', 'id() { echo 0; }\n' + firstboot],
+                                    input='no\n', env=env, text=True, capture_output=True)
+            assert result.returncode and cancel in result.stdout, result
         for name in ['S18n1-hardware', 'K89n1-hardware']:
             link = root / 'etc/rc.d' / name
             assert link.is_symlink() and link.resolve() == root / 'etc/init.d/n1-hardware'

@@ -164,7 +164,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not (base / 'reboot').exists()
 # Execute only the confirmation block: no device discovery or disk commands.
 s=(project/'files/common/usr/sbin/n1-install').read_text()
-a=s.index("printf '是否开始安装")
+a=s.index("printf ",s.index("export N1_EMMC_DEVICE"))
 b=s.index('export N1_WRITE_VENDOR_BOOTLOADER',a)
 block=s[a:b]+'echo START\n'
 for value in ['yes\n','no\n','\n','YES\n','other\n','']:

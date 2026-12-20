@@ -30,7 +30,7 @@ def integrate_view(source):
     source = replace_between(source, "\thandleBackup(ev) {", "\thandleFirstboot(ev) {", '''
 \thandleBackup(ev) {
 \t\tconst container = ev.currentTarget.parentNode;
-\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'create' ]).then(function(res) {
+\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'create' ], n1Upgrade.commandEnv()).then(function(res) {
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || _('Backup failed'));
 \t\t\tconst form = E('form', {
@@ -54,12 +54,12 @@ def integrate_view(source):
     source = replace_between(source, "\thandleRestore(ev) {", "\thandleBlock(", '''
 \thandleRestore(ev) {
 \t\treturn ui.uploadFile('/tmp/n1-config.tar.gz', ev.target).then(function() {
-\t\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'check' ]);
+\t\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'check' ], n1Upgrade.commandEnv());
 \t\t}).then(function(res) {
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || _('Invalid backup archive'));
 \t\t\tui.showModal(_('Restore backup'), [
-\t\t\t\tE('p', {}, _('Restore this N1 configuration archive and reboot?')),
+\t\t\t\tE('p', {}, _('Restore the configuration and reboot the device?')),
 \t\t\t\tE('div', { 'class': 'right' }, [
 \t\t\t\t\tE('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
 \t\t\t\t\tE('button', {
@@ -76,7 +76,7 @@ def integrate_view(source):
 \t\tui.showModal(_('Restoring configuration…'), [
 \t\t\tE('p', { 'class': 'spinning' }, _('Device will reboot after restoration.'))
 \t\t]);
-\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'restore' ]).then(function(res) {
+\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'restore' ], n1Upgrade.commandEnv()).then(function(res) {
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || res.stdout || _('Restore failed'));
 \t\t\tui.awaitReconnect(...n1Upgrade.lanAddresses(res.stdout));
@@ -89,7 +89,7 @@ def integrate_view(source):
     source = replace_between(source, "\thandleBlock(", "\thandleBackupList(ev)", "")
     source = replace_between(source, "\thandleBackupList(ev)", "\trender([p_fstat, hostname, procmtd, procpart, procmounts])", '''
 \thandleBackupList(ev) {
-\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'list' ]).then(function(res) {
+\t\treturn fs.exec('/usr/libexec/n1/backup', [ 'list' ], n1Upgrade.commandEnv()).then(function(res) {
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || _('Cannot read backup list'));
 \t\t\tui.showModal(_('Backup file list'), [
@@ -130,7 +130,7 @@ def integrate_view(source):
 \t\ts = m.section(form.NamedSection, 'actions', _('Actions'));
 
 \t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions',
-\t\t\t_('Backup'), _('Download an N1 configuration archive (not a full firmware image).'));
+\t\t\t_('Backup'), _('Download a backup of the files in the backup list.'));
 \t\tss = o.subsection;
 \t\to = ss.option(form.Button, 'dl_backup', _('Download backup'));
 \t\to.inputstyle = 'action important';
@@ -138,7 +138,7 @@ def integrate_view(source):
 \t\to.onclick = this.handleBackup;
 
 \t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions',
-\t\t\t_('Restore'), _('Restore an N1 configuration archive.'));
+\t\t\t_('Restore'), _('Upload a backup archive to restore the configuration.'));
 \t\tss = o.subsection;
 \t\to = ss.option(form.Button, 'restore', _('Restore backup'));
 \t\to.inputstyle = 'action important';
@@ -153,7 +153,7 @@ def integrate_view(source):
 
 \t\to = s.option(form.SectionValue, 'actions', form.NamedSection, 'actions', 'actions',
 \t\t\t_('Flash new firmware image'),
-\t\t\t_('Upload the .img.gz firmware from this project. The same file is used for USB installation and upgrades.'));
+\t\t\t_('Upload a firmware image (.img.gz) from this project.'));
 \t\tss = o.subsection;
 \t\to = ss.option(form.Button, 'sysupgrade', _('Image'));
 \t\to.inputstyle = 'action important';
@@ -161,7 +161,7 @@ def integrate_view(source):
 \t\to.onclick = L.bind(n1Upgrade.handleUpload, n1Upgrade);
 
 \t\ts = m.section(form.NamedSection, 'config', 'config', _('Configuration'),
-\t\t\t_('N1 configuration backup paths. Full eMMC images are not created by this page.'));
+\t\t\t_('Specify the files and directories to include in the backup.'));
 \t\ts.render = L.bind(function(view) {
 \t\t\treturn form.NamedSection.prototype.render.apply(this, this.varargs(arguments, 1))
 \t\t\t\t.then(L.bind(function(node) {

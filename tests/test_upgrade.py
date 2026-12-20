@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import tarfile
@@ -17,7 +18,9 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
 COMMIT = 'a' * 40
-SOURCE = (PROJECT / 'files/common/usr/libexec/n1/upgrade').read_text()
+localize = runpy.run_path(str(PROJECT / 'scripts/cli_i18n.py'))['localize']
+messages = json.loads((PROJECT / 'config/cli-i18n.json').read_text())
+SOURCE = localize((PROJECT / 'files/common/usr/libexec/n1/upgrade').read_text(), messages)
 
 
 def write(path, content):
@@ -186,6 +189,8 @@ check_software() { package_count=0; }
 df() { printf 'header\nfixture 4194304 1024 263168 1%% /fixture\n'; }
 rootbytes=1024; bootbytes=0; payload=$source_root/.factory
 """
+    result = run(budget + 'N1_LANG=en; check_capacity upgrade')
+    assert result.returncode and 'Required: 258 MiB. Available: 257 MiB.' in result.stderr, result.stderr
     assert run(budget + 'check_capacity reset').returncode == 0
     result = run(budget + 'require_shared_space $((768*1024*1024))')
     assert result.returncode and '至少需要 768 MiB' in result.stderr

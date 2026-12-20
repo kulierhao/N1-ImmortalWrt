@@ -150,6 +150,9 @@ subprocess.run(['sh', '-n', str(rc_common)], check=True)
 copy(project / 'files/common/etc/amlogic_backup_list.conf',
      root / 'etc/amlogic_backup_list.conf')
 
+# Translate only project messages after the pinned installer and backup edits.
+subprocess.run([sys.executable, str(project / 'scripts/cli_i18n.py'), str(root)], check=True)
+
 # All original presentation and LuCI sensor code must remain byte-for-byte unchanged.
 restored = {}
 for name in ['etc/banner', 'etc/profile', 'etc/passwd', 'usr/libexec/login.sh',

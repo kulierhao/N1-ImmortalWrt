@@ -9,21 +9,25 @@ return view.extend({
     render: function() {
         return E('div', {}, [
             E('h2', {}, _('Power off')),
-            E('p', {}, _('Shut down the system on this device')),
+            E('p', {}, _('Shut down this device.')),
             E('button', {
                 'class': 'cbi-button cbi-button-negative',
                 'click': function() {
                     ui.showModal(_('Confirm shutdown'), [
-                        E('p', {}, _('The network and management page will disconnect. Continue?')),
+                        E('p', {}, _('Shut down the device? Network connections will be lost.')),
                         E('div', { 'class': 'right' }, [
                             E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
                             ' ',
                             E('button', {
                                 'class': 'cbi-button cbi-button-negative',
                                 'click': function() {
-                                    ui.showModal(_('Shutting down…'), E('p', {}, _('Shutdown requested. Wait for the system to stop.')));
-                                    return fs.exec('/sbin/poweroff').catch(function(err) {
-                                        ui.addNotification(null, E('p', {}, String(err)));
+                                    ui.showModal(_('Shutting down…'), E('p', {}, _('Please wait for the device to shut down.')));
+                                    return fs.exec('/sbin/poweroff').then(function(result) {
+                                        if (result.code !== 0)
+                                            throw new Error();
+                                    }).catch(function() {
+                                        ui.hideModal();
+                                        ui.addNotification(null, E('p', {}, _('Unable to confirm shutdown. Check the device status.')));
                                     });
                                 }
                             }, _('Power off'))

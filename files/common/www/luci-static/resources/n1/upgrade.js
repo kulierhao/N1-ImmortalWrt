@@ -9,8 +9,14 @@ function failureReason(output) {
     return /^N1_ERROR: (.+)$/m.exec(output || '')?.[1];
 }
 
+// Pass the active LuCI language to rpcd without changing the command arguments.
+function commandEnv() {
+    const lang = document.documentElement.lang;
+    return { N1_LANG: /^zh(?:[-_]|$)/i.test(lang) ? 'zh-cn' : 'en' };
+}
+
 function run(args) {
-    return fs.exec('/usr/libexec/n1/upgrade', args).catch(function() {
+    return fs.exec('/usr/libexec/n1/upgrade', args, commandEnv()).catch(function() {
         throw new Error(_('Cannot contact the device. Please try again.'));
     }).then(function(result) {
         if (result.code !== 0)
@@ -27,7 +33,7 @@ const phases = {
     verifying: () => _('Verifying the written system…'),
     boot: () => _('Updating boot files…'),
     finishing: () => _('Finishing the upgrade…'),
-    rebooting: () => _('Restarting the device…')
+    rebooting: () => _('Rebooting…')
 };
 
 function waitCheck(elapsed, message) {
@@ -79,7 +85,9 @@ function monitor(keep, defaultAddress, reset = false) {
         E('p', {}, [_('Elapsed time'), ' ', elapsed, ' ', _('seconds')]),
         E('p', {}, keep
             ? _('Reconnect using your current management address.')
-            : _('Reconnect using the default address listed in the firmware release notes.'))
+            : reset && defaultAddress
+                ? _('After reboot, reconnect to %s.').replace('%s', defaultAddress)
+                : _('Reconnect using the default address listed in the firmware release notes.'))
     ]);
 
     function reconnect() {
@@ -111,7 +119,7 @@ function monitor(keep, defaultAddress, reset = false) {
         }).catch(function() {
             if (rebooting)
                 return reconnect();
-            step.textContent = reset ? _('Resetting to defaults…') : _('Connection interrupted. Checking upgrade status…');
+            step.textContent = reset ? _('Connection interrupted. Checking reset status…') : _('Connection interrupted. Checking upgrade status…');
         }).finally(function() {
             polling = false;
         });
@@ -120,6 +128,7 @@ function monitor(keep, defaultAddress, reset = false) {
 
 return baseclass.extend({
     lanAddresses: lanAddresses,
+    commandEnv: commandEnv,
 
     handleReset: function() {
         ui.showModal(_('Reset to defaults'), [
@@ -179,7 +188,7 @@ return baseclass.extend({
                     const content = [
                         E('p', {}, [E('strong', {}, _('Upgrade mode')), ' ',
                             retain ? _('Keep installed packages, settings and password.') : _('Reset settings and password.')]),
-                        E('p', {}, _('Version') + ': ' + info[0]),
+                        E('p', {}, _('Firmware Version') + ': ' + info[0]),
                         E('p', {}, ['SHA256: ', E('code', { 'style': 'overflow-wrap:anywhere' }, info[2])])
                     ];
                     if (retain && Number(info[3]) > 0)

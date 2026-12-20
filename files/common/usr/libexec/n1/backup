@@ -6,7 +6,7 @@ set -eu
 archive=/.reserved/openwrt_config.tar.gz
 incoming=/tmp/n1-config.tar.gz
 die() { echo "$*" >&2; exit 1; }
-[ "$(id -u)" -eq 0 ] || die "请以 root 执行"
+[ "$(id -u)" -eq 0 ] || die "请以 root 身份执行。"
 case "$1" in
     create)
         /usr/sbin/openwrt-backup -b

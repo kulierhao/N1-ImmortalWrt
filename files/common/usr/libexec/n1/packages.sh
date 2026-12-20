@@ -126,7 +126,7 @@ n1_prepare_packages() {
     mapfile -t requests <"$work/packages.list"
     [[ ${#requests[@]} -gt 0 ]] || return 0
     package_count=${#requests[@]}
-    echo "正在准备恢复 $package_count 个额外软件包及其依赖 ..."
+    echo "正在准备重新安装 $package_count 个额外软件包及其依赖…"
     rm -rf "$root"
     sync
     [[ -n "$size" ]] || size=$(tar -tvzf "$image/.factory/rootfs.tar.gz" | awk '{s+=$3} END {printf "%.0f",s}')

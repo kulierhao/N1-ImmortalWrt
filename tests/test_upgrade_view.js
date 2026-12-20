@@ -7,7 +7,8 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,
     '../files/common/www/luci-static/resources/n1/upgrade.js'), 'utf8');
 const translations = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/i18n/zh-cn.json'), 'utf8'));
-const messages = { Cancel: '取消', Close: '关闭', 'Upload has been cancelled': '上传已被取消', ...translations };
+const messages = { 'Reset to defaults': '重置为默认', 'Perform reset': '执行重置',
+    'Firmware Version': '固件版本', 'Rebooting…': '正在重启…', Cancel: '取消', Close: '关闭', 'Upload has been cancelled': '上传已被取消', ...translations };
 
 function translate(text) {
     assert(Object.hasOwn(messages, text), 'Missing Chinese translation for ' + text);
@@ -34,7 +35,7 @@ function assertConfirmation(modal, keep, extras, digest = 'b'.repeat(64)) {
     const rows = [
         '升级方式 ' + (keep ? '保留当前配置和登录密码，并重新安装额外软件包。' :
             '使用新固件的默认配置，原登录密码和额外安装的软件包不会保留。'),
-        '版本: 25.12.2',
+        '固件版本: 25.12.2',
         'SHA256: ' + digest
     ];
     if (keep && Number(extras) > 0)
@@ -81,7 +82,8 @@ async function test(keep, fail, targetAddress, expectedHost,
         addNotification: (_, node) => notifications.push(node.children),
         awaitReconnect: host => reconnects.push(host)
     };
-    const api = { exec: async (command, args) => {
+    const api = { exec: async (command, args, env) => {
+        assert.equal(env.N1_LANG, "zh-cn");
         assert.equal(command, '/usr/libexec/n1/upgrade');
         calls.push(args);
         if (fail && args[0] === 'check')
@@ -115,8 +117,8 @@ async function test(keep, fail, targetAddress, expectedHost,
     } };
     const window = { setInterval: fn => { poll = fn; return 1; }, clearInterval: () => {},
         setTimeout: (fn, delay) => { now += delay; fn(); }, location: { host: '10.20.3.42:8443' } };
-    const view = new Function('baseclass', 'fs', 'ui', 'E', '_', 'window', 'Date', source)(
-        baseclass, api, ui, E, translate, window, { now: () => now });
+    const view = new Function('baseclass', 'fs', 'ui', 'E', '_', 'window', 'Date', 'document', source)(
+        baseclass, api, ui, E, translate, window, { now: () => now }, { documentElement: { lang: 'zh-Hans' } });
     assert.equal(extensions, 1, 'LuCI module must extend baseclass');
     if (reset) {
         view.handleReset();
@@ -126,6 +128,7 @@ async function test(keep, fail, targetAddress, expectedHost,
         view.handleReset();
         await button(modal, '执行重置').attrs.click();
         assert.deepEqual(calls, [['reset', 'yes']]);
+        assert.equal(textOf(modal.children[2]), '重启后，请使用 ' + targetAddress + ' 重新连接。');
         for (let i = 0; i < 7; i++) {
             poll();
             await new Promise(setImmediate);
@@ -211,7 +214,7 @@ async function test(keep, fail, targetAddress, expectedHost,
     }
     for (const phase of ['正在检查镜像完整性、分区容量和升级兼容性，请稍候。',
         '正在准备配置和额外软件包…', '正在写入新系统…', '正在校验写入的系统…',
-        '正在更新启动文件…', '正在完成升级…', '正在重启设备…']) {
+        '正在更新启动文件…', '正在完成升级…', '正在重启…']) {
         assert.equal(reconnects.length, 0, 'Do not reconnect before reboot');
         poll();
         await new Promise(setImmediate);
@@ -221,12 +224,42 @@ async function test(keep, fail, targetAddress, expectedHost,
         assert.equal(reconnects.length, 0);
         poll();
         await new Promise(setImmediate);
-        assert.equal(modal.children[0].textContent, '正在重启设备…');
+        assert.equal(modal.children[0].textContent, '正在重启…');
     }
     assert.deepEqual(reconnects, expectedHost ? [expectedHost] : []);
 }
 
+async function testShutdown() {
+    const shutdown = fs.readFileSync(path.join(__dirname,
+        '../files/common/www/luci-static/resources/view/system/n1-poweroff.js'), 'utf8');
+    for (const result of [0, 1, null]) {
+        let modal, error;
+        const ui = {
+            showModal: (title, body) => { modal = body; },
+            hideModal: () => { modal = null; },
+            addNotification: (_, node) => { error = node.children; }
+        };
+        const api = { exec: async command => {
+            assert.equal(command, '/sbin/poweroff');
+            if (result === null) throw new Error('Disconnected');
+            return { code: result };
+        } };
+        const E = (tag, attrs, children) => ({ tag, attrs, children });
+        const view = new Function('view', 'fs', 'ui', 'E', '_', shutdown)(
+            { extend: x => x }, api, ui, E, translate);
+        view.render().children[2].attrs.click();
+        await modal[1].children[2].attrs.click();
+        if (result === 0) {
+            assert(modal && !error);
+        } else {
+            assert.equal(modal, null);
+            assert.equal(error, '无法确认是否已关机，请检查设备状态。');
+        }
+    }
+}
+
 (async function() {
+    await testShutdown();
     await test(false, false, '192.168.2.253', '192.168.2.253', { reset: true });
     await test(true, false, '192.168.2.253', '10.20.3.42:8443');
     await test(false, false, '192.168.2.253', '192.168.2.253');

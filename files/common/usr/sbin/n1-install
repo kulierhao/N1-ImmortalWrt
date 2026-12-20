@@ -11,7 +11,7 @@ for option in "$@"; do
         *) echo '用法：emmc [--vendor-bootloader]' >&2; exit 1 ;;
     esac
 done
-[ "$(id -u)" -eq 0 ] || { echo '请使用 root 执行。' >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo '请以 root 身份执行。' >&2; exit 1; }
 model="$(tr -d '\000' < /proc/device-tree/model)"
 case "$model" in *'Phicomm N1'*) ;; *) echo "设备不是斐讯 N1：$model" >&2; exit 1 ;; esac
 rootdev="$(df / | awk 'NR==2 {print $1}')"
@@ -34,7 +34,7 @@ grep -Fq '/var/lock/n1-install/target' /etc/hotplug.d/block/10-mount || {
 [ -s /.factory/rootfs.tar.gz ] && [ -s /.factory/boot.tar.gz ] || {
     echo '出厂安装文件缺失，已停止安装。' >&2; exit 1;
 }
-echo '正在校验系统与引导文件 ...'
+echo '正在校验系统与引导文件…'
 (cd /.factory && sha256sum -c SHA256SUMS >/dev/null) || {
     echo '出厂安装文件校验失败，已停止安装。' >&2; exit 1;
 }
@@ -52,7 +52,7 @@ else
     echo '引导处理：保留现有 eMMC 引导。'
 fi
 echo '安装将清除 eMMC 上的全部数据，请提前备份。'
-printf '是否开始安装？[yes/no]（默认：no）：'
+printf '确定要开始安装吗？[yes/no]（默认：no）'
 answer=''
 if ! read -r answer || [ "$answer" != yes ]; then
     echo '已取消安装。'
