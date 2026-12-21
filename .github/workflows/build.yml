@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   preflight:
-    name: 源码与构建配置检查
+    name: 源码与平台测试
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -43,12 +43,34 @@ jobs:
           python3 tests/test_upstream_resolver.py
           python3 tests/test_build_workflow.py
 
-  build:
-    name: 软件源检查与固件打包
+  revision:
+    name: 分配固件编号
     needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      number: ${{ steps.series_number.outputs.number }}
+    steps:
+      - name: 检出项目源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 核对内核系列发布编号
+        id: series_number
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KERNEL_SERIES: '6.18'
+          UPDATE_TYPE: ${{ inputs.update_type }}
+        run: bash scripts/next-revision.sh
+
+  build:
+    name: 构建与校验固件
+    needs: revision
     outputs:
       artifact: ${{ steps.staging.outputs.artifact-id }}
-      number: ${{ steps.series_number.outputs.number }}
+      number: ${{ needs.revision.outputs.number }}
       tag: ${{ steps.upstream.outputs.release_tag }}
       digest: ${{ steps.digest.outputs.sha256 }}
     if: github.ref == 'refs/heads/main'
@@ -72,21 +94,12 @@ jobs:
             openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
             xsltproc bzip2 xz-utils p7zip-full u-boot-tools
 
-      - name: 核对内核系列发布编号
-        id: series_number
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          KERNEL_SERIES: '6.18'
-          UPDATE_TYPE: ${{ inputs.update_type }}
-        run: bash scripts/next-revision.sh
-
       - name: 解析最新稳定版本并固定本次构建输入
         id: upstream
         env:
           GITHUB_TOKEN: ${{ github.token }}
           KERNEL_SERIES: '6.18'
-          N1_BUILD_NUMBER: ${{ steps.series_number.outputs.number }}
+          N1_BUILD_NUMBER: ${{ needs.revision.outputs.number }}
         run: |
           python3 scripts/resolve-upstreams.py --kernel-series "$KERNEL_SERIES"
           echo "N1_RESOLVED_ENV=$GITHUB_WORKSPACE/.work/resolved.env" >> "$GITHUB_ENV"
@@ -99,7 +112,7 @@ jobs:
         env:
           KERNEL_SERIES: '6.18'
           RELEASE_TAG: ${{ steps.upstream.outputs.release_tag }}
-          N1_BUILD_NUMBER: ${{ steps.series_number.outputs.number }}
+          N1_BUILD_NUMBER: ${{ needs.revision.outputs.number }}
         run: |
           source scripts/lib.sh
           [[ "$GITHUB_REF" == refs/heads/main ]]
@@ -135,12 +148,12 @@ jobs:
 
       - name: 构建 ImmortalWrt 根文件系统
         env:
-          N1_BUILD_NUMBER: ${{ steps.series_number.outputs.number }}
+          N1_BUILD_NUMBER: ${{ needs.revision.outputs.number }}
         run: bash scripts/build-rootfs.sh
 
       - name: 打包并校验 N1 固件镜像
         env:
-          N1_BUILD_NUMBER: ${{ steps.series_number.outputs.number }}
+          N1_BUILD_NUMBER: ${{ needs.revision.outputs.number }}
         run: bash scripts/package-n1.sh .work/flippy
 
       - name: 记录镜像校验值
@@ -181,7 +194,7 @@ jobs:
           retention-days: 30
 
   migration:
-    name: ARM64 软件迁移、升级与恢复测试
+    name: ARM64 迁移测试
     needs: build
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
@@ -192,7 +205,7 @@ jobs:
           persist-credentials: false
 
       - name: 下载本次构建文件
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
@@ -212,25 +225,6 @@ jobs:
             bash tests/test_image_arm64.sh "$GITHUB_SHA" 2>&1 | tee dist/migration-audit.txt
           echo "$DIGEST  dist/release/$TAG.img.gz" | sha256sum -c - >> dist/migration-audit.txt
 
-      - name: 保留构建的精简校验记录
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: n1-audit-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            dist/resolved-upstreams.json
-            dist/build.env
-            dist/build-revision.txt
-            dist/*.manifest
-            dist/resolved-package-versions.txt
-            dist/package-sha256sums.txt
-            dist/rootfs-attributes.json
-            dist/kernel-audit.json
-            dist/image-audit.txt
-            dist/migration-audit.txt
-            dist/release/SHA256SUMS
-          retention-days: 90
-          if-no-files-found: error
-
       - name: 记录测试包编号
         id: candidate
         env:
@@ -238,7 +232,8 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           test -s "dist/release/$TAG.img.gz"
-          key="r$NUMBER-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          key="r$NUMBER"
+          echo "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > dist/candidate-run.txt
           echo "key=$key" >> "$GITHUB_OUTPUT"
           sha256sum "dist/release/$TAG.img.gz" | cut -d' ' -f1 > dist/candidate-sha256.txt
           echo "$TAG" > dist/candidate.txt
@@ -247,6 +242,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: N1-ImmortalWrt-${{ steps.candidate.outputs.key }}-test
+          overwrite: true
           path: |
             dist/release/
             dist/*.json
@@ -258,11 +254,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
-
-      - name: 显示测试包编号
-        env:
-          KEY: ${{ steps.candidate.outputs.key }}
-        run: echo "实机验收通过后，在「固件发布」填写测试包编号 \`$KEY\`。测试包保留 30 天。" >> "$GITHUB_STEP_SUMMARY"
 
       - name: 保留失败记录
         if: failure()
@@ -277,7 +268,7 @@ jobs:
           retention-days: 30
 
   cleanup:
-    name: 清理临时构建文件
+    name: 清理中间产物
     if: always() && needs.build.outputs.artifact != ''
     needs: [build, migration]
     runs-on: ubuntu-24.04

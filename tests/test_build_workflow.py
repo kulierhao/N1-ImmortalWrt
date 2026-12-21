@@ -21,7 +21,7 @@ release_script = next(step['run'] for step in release_job['steps']
 build_steps = workflow['jobs']['build']['steps']
 upstream = next(step for step in build_steps if step.get('id') == 'upstream')
 preflight = next(step for step in build_steps if step.get('name') == '校验发布标签')
-numbering = next(step for step in build_steps if step.get('id') == 'series_number')
+numbering = next(step for step in workflow['jobs']['revision']['steps'] if step.get('id') == 'series_number')
 rootfs = next(step for step in build_steps if step.get('run') == 'bash scripts/build-rootfs.sh')
 package_step = next(step for step in build_steps if step.get('run') == 'bash scripts/package-n1.sh .work/flippy')
 publish = next(step for step in release_job['steps'] if step['name'] == '发布正式固件')
@@ -30,7 +30,7 @@ assert workflow['concurrency']['group'] == 'n1-firmware-6.18'
 assert numbering['env']['UPDATE_TYPE'] == '${{ inputs.update_type }}'
 assert publish['env']['NEXT_NUMBER'] == '${{ steps.series_number.outputs.number }}'
 for step in (upstream, preflight, rootfs, package_step):
-    assert step['env']['N1_BUILD_NUMBER'] == '${{ steps.series_number.outputs.number }}'
+    assert step['env']['N1_BUILD_NUMBER'] == '${{ needs.revision.outputs.number }}'
 for stage in (upstream, preflight, numbering, release_job):
     assert stage['env']['KERNEL_SERIES'] == '6.18'
 kernels = {'6.18': '6.18.67-flippy-95+', '6.12': '6.12.121-flippy-95+o'}
@@ -129,7 +129,7 @@ def fixture_env(base, config, series):
             'RELEASE_FIXTURE': str(base), 'GH_REPO': 'spadesv/N1-ImmortalWrt',
             'GITHUB_OUTPUT': str(base / 'output'), 'KERNEL_SERIES': series,
             'GITHUB_RUN_NUMBER': '83', 'RUNNER_TEMP': str(base),
-            'GITHUB_JOB': 'build', 'GITHUB_RUN_ID': config.get('run_id', '456'),
+            'GITHUB_JOB': 'revision', 'GITHUB_RUN_ID': config.get('run_id', '456'),
             'UPDATE_TYPE': config.get('kind', '大版本更新')}
 
 
@@ -396,19 +396,25 @@ print('6.18 releases, revision numbering, titles, image names, checksums and ret
 
 # Simulate the boundary between manual builds and releases without contacting GitHub.
 migration = workflow['jobs']['migration']
-assert workflow['jobs']['build']['needs'] == 'preflight'
+assert workflow['jobs']['revision']['needs'] == 'preflight'
+assert workflow['jobs']['build']['needs'] == 'revision'
+assert 'GITHUB_STEP_SUMMARY' not in str(workflow)
+assert 'n1-audit-' not in str(workflow)
 assert migration['needs'] == 'build' and migration['runs-on'] == 'ubuntu-24.04-arm'
 arm_steps = migration['steps']
 verify = next(i for i, s in enumerate(arm_steps) if 'test_image_arm64.sh' in s.get('run', ''))
 assert 'set -o pipefail' in arm_steps[verify]['run']
 assert 'if' not in arm_steps[verify] and 'continue-on-error' not in arm_steps[verify]
 assert all('N1-ImmortalWrt-' not in str(s.get('with', {})) for s in build_steps + arm_steps[:verify])
-assert any(s['name'] == '上传测试固件' for s in arm_steps[verify+1:])
+upload = next(s for s in arm_steps[verify+1:] if s['name'] == '上传测试固件')
+assert upload['with']['name'] == 'N1-ImmortalWrt-${{ steps.candidate.outputs.key }}-test'
+assert upload['with']['overwrite'] == 'true' and 'dist/*.txt' in upload['with']['path']
 candidate_step = next(s for s in arm_steps if s.get('id') == 'candidate')
 assert 'register' not in workflow['jobs'] and workflow['permissions']['contents'] == 'read'
 download = next(s for s in release_job['steps'] if 'CANDIDATE' in s.get('env', {}))
 assert download['run'] == 'bash scripts/download-candidate.sh'
-for case in ('valid', 'rerun', 'expired', 'wrong_branch', 'failed', 'changed', 'wrong_number', 'invalid'):
+success_cases = ('valid', 'legacy', 'multiple')
+for case in (*success_cases, 'rerun', 'expired', 'wrong_branch', 'failed', 'changed', 'wrong_number', 'invalid'):
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         env = fixture_env(base, {}, '6.18')
@@ -416,7 +422,7 @@ for case in ('valid', 'rerun', 'expired', 'wrong_branch', 'failed', 'changed', '
         label = f'immortalwrt-25.12.2-{revision}-6.18.68-flippy-95+'
         env.update(TAG=label, NUMBER=revision[1:], GITHUB_SHA=commit, KIND='小版本更新',
                    GITHUB_REPOSITORY=env['GH_REPO'], GITHUB_STEP_SUMMARY=str(base / 'summary'),
-                   GITHUB_ENV=str(base / 'env'), CASE=case, GITHUB_RUN_ATTEMPT="1", CANDIDATE=revision+"-456-1")
+                   GITHUB_ENV=str(base / 'env'), CASE=case, GITHUB_RUN_ATTEMPT="1", CANDIDATE=revision)
         release_dir = base / 'dist/release'
         release_dir.mkdir(parents=True)
         image = release_dir / (label + '.img.gz')
@@ -428,14 +434,24 @@ from pathlib import Path
 args = sys.argv[1:]
 path = args[1]
 case = os.environ['CASE']
-if '/runs/456/artifacts?' in path:
-    print(json.dumps(dict(artifacts=[dict(name=path.split('name=')[1], expired=case=='expired')])))
-elif path.endswith('/runs/456'):
-    print(json.dumps(dict(id=456, path='.github/workflows/build.yml', event='workflow_dispatch',
+prefix = 'N1-ImmortalWrt-' + os.environ['CANDIDATE']
+name = prefix + ('-456-1' if case == 'legacy' else '') + '-test'
+if '/actions/artifacts?' in path:
+    def record(run, filename=name):
+        return dict(id=run, created_at=str(run), name=filename, expired=case=='expired',
+                    workflow_run=dict(id=run, head_branch='main'))
+    rows = [record(456)]
+    if case == 'multiple':
+        rows.extend([record(455), record(457), record(458, prefix+'.1-test')])
+    print(json.dumps(dict(artifacts=rows)))
+elif '/runs/' in path:
+    run = int(path.split('/')[-1])
+    print(json.dumps(dict(id=run, path='.github/workflows/build.yml', event='workflow_dispatch',
         head_branch='other' if case=='wrong_branch' else 'main', run_attempt=2 if case=="rerun" else 1,
         head_repository=dict(full_name=os.environ['GH_REPO']), head_sha=os.environ['GITHUB_SHA'],
-        conclusion='failure' if case=='failed' else 'success')))
+        conclusion='failure' if case=='failed' or run == 457 else 'success')))
 elif args[:3] == ['run', 'download', '456']:
+    assert args[4] == name
     shutil.copytree('dist', 'firmware')
 else:
     raise AssertionError(args)
@@ -443,16 +459,18 @@ else:
         subprocess.run(['bash', '-ec', candidate_step['run']], cwd=base, env=env, check=True)
         outputs = dict(line.split('=', 1) for line in (base / 'output').read_text().splitlines())
         assert outputs['key'] == env['CANDIDATE']
+        if case == 'legacy':
+            (base / 'dist/candidate-run.txt').unlink()
         if case == 'changed':
             image.write_bytes(b'other image')
         if case == 'wrong_number':
-            env['CANDIDATE'] = 'r27-456-1'
+            env['CANDIDATE'] = 'r27'
         if case == 'invalid':
             env['CANDIDATE'] = 'r26-rc1'
         result = subprocess.run(['bash', str(project / 'scripts/download-candidate.sh')],
                                 cwd=base, env=env, capture_output=True, text=True)
-        assert (result.returncode == 0) == (case == 'valid'), (case, result.stderr)
-        if case == 'valid':
+        assert (result.returncode == 0) == (case in success_cases), (case, result.stderr)
+        if case in success_cases:
             assert f'RELEASE_TAG={label}' in (base / 'env').read_text().splitlines()
         else:
             assert not (base / 'env').exists()

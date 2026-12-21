@@ -25,7 +25,7 @@ for page in pages:
             continue
         match = current.fullmatch(item['tag_name']) or pattern.fullmatch(item['tag_name'])
         if match:
-            if os.environ['GITHUB_JOB'] == 'build' and run_marker in (item.get('body') or ''):
+            if os.environ['GITHUB_JOB'] in ('build', 'revision') and run_marker in (item.get('body') or ''):
                 sys.exit('本次构建已发布。如需发布新版本，请发起新的构建。')
             major, minor = max((major, minor), tuple(map(int, match.groups('0'))))
 if major == 25 or kind == '大版本更新':

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       revision:
-        description: 已通过实机验收的测试包编号（从构建摘要复制，例如 r26-123456789-1）
+        description: 固件编号（已通过实机验收，例如 r26 或 r26.1）
         type: string
         required: true
 
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   release:
-    name: 固件发布
+    name: 发布已验收固件
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
