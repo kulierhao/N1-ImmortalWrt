@@ -7,8 +7,8 @@
 
 return view.extend({
     render: function() {
-        return E('div', {}, [
-            E('h2', {}, _('Power off')),
+        return E([
+            E('h2', _('Power off')),
             E('p', {}, _('Shuts down the operating system of your device')),
             E('hr'),
             E('button', {

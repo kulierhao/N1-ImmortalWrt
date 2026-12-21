@@ -247,10 +247,15 @@ async function testShutdown() {
             if (result === null) throw new Error('Disconnected');
             return { code: result };
         } };
-        const E = (tag, attrs, children) => ({ tag, attrs, children });
+        const E = (tag, attrs, children) => Array.isArray(tag)
+            ? { fragment: true, children: tag } : { tag, attrs, children };
         const view = new Function('view', 'fs', 'ui', 'E', '_', shutdown)(
             { extend: x => x }, api, ui, E, translate);
-        const button = view.render().children.find(node => node.tag === 'button');
+        // Carbon styles the native reboot heading with #view > h2.
+        const page = view.render();
+        assert.equal(page.fragment, true);
+        assert.deepEqual(page.children.map(node => node.tag), ['h2', 'p', 'hr', 'button']);
+        const button = page.children[3];
         assert.equal(button.children, '执行关机');
         assert.equal(button.attrs.class, 'cbi-button cbi-button-negative important');
         button.attrs.click();
