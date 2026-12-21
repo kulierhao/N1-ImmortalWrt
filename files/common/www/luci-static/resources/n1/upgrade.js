@@ -27,10 +27,10 @@ function run(args) {
 
 const phases = {
     unpacking: () => _('Unpacking firmware…'),
-    validating: () => _('Checking image integrity, partition capacity and upgrade compatibility. Please wait…'),
-    preparing: () => _('Preparing settings and additional packages…'),
-    writing: () => _('Writing the new system…'),
-    verifying: () => _('Verifying the written system…'),
+    validating: () => _('Verifying the uploaded image file.'),
+    preparing: () => _('Preparing firmware upgrade…'),
+    writing: () => _('Writing the inactive system partition…'),
+    verifying: () => _('Verifying system files…'),
     boot: () => _('Updating boot files…'),
     finishing: () => _('Finishing the upgrade…'),
     rebooting: () => _('Rebooting…')
@@ -48,9 +48,13 @@ function waitCheck(elapsed, message) {
                     message.textContent = phases[lines[1]]();
                 if (lines[0] === 'checked')
                     return resolve(lines.slice(1));
-                if (lines[0] === 'failed')
-                    return reject(new Error(failureReason(lines[1]) ||
-                        _('Firmware check failed. Check the upgrade log via SSH.')));
+                if (lines[0] === 'failed') {
+                    const label = _('Image check failed:');
+                    const reason = failureReason(lines[1]);
+                    if (reason)
+                        return reject(new Error(reason));
+                    return reject(new Error(label + (label.endsWith('：') ? '' : ' ') + _('Check the upgrade log via SSH.')));
+                }
                 if (Date.now() >= deadline)
                     return reject(new Error(_('Firmware check timed out. Check the upgrade log before retrying.')));
                 window.setTimeout(poll, 2000);
@@ -71,8 +75,9 @@ function monitor(keep, defaultAddress, reset = false) {
     const progress = reset ? {
         ...phases,
         validating: () => _('Checking the factory archive…'),
-        preparing: () => _('Preparing to reset…'),
-        finishing: () => _('Finishing the reset…')
+        preparing: () => _('Preparing to restore factory settings…'),
+        writing: () => _('Restoring system files…'),
+        finishing: () => _('Finishing the factory reset…')
     } : phases;
     const host = keep ? window.location.host : defaultAddress;
     const started = Date.now();
@@ -80,14 +85,15 @@ function monitor(keep, defaultAddress, reset = false) {
     const elapsed = E('span', {}, '0');
     let polling = false;
     let rebooting = false;
-    ui.showModal(reset ? _('Resetting to defaults…') : _('Upgrading firmware…'), [
+    ui.showModal(reset ? _('Restoring factory settings…') : _('Flashing…'), [
         step,
         E('p', {}, [_('Elapsed time'), ' ', elapsed, ' ', _('seconds')]),
         E('p', {}, keep
-            ? _('Reconnect using your current management address.')
+            ? _('Reconnect using the current management address after reboot.')
             : reset && defaultAddress
                 ? _('After reboot, reconnect to %s.').replace('%s', defaultAddress)
-                : _('Reconnect using the default address listed in the firmware release notes.'))
+                : _('Reconnect using the default management address after reboot.')),
+        E('p', {}, E('strong', {}, _('Do not power off the device!')))
     ]);
 
     function reconnect() {
@@ -111,15 +117,15 @@ function monitor(keep, defaultAddress, reset = false) {
             if (state === 'done') reconnect();
             if (state === 'failed') {
                 window.clearInterval(timer);
-                ui.showModal(reset ? _('Reset failed') : _('Upgrade failed'), [
-                    E('p', {}, failureReason(phase) || (reset ? _('Reset failed') : _('Upgrade could not finish. Check the upgrade log via SSH.'))),
+                ui.showModal(reset ? _('Factory reset failed') : _('Upgrade failed'), [
+                    E('p', {}, failureReason(phase) || (reset ? _('Factory reset failed') : _('Upgrade could not finish. Check the upgrade log via SSH.'))),
                     E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Close'))
                 ]);
             }
         }).catch(function() {
             if (rebooting)
                 return reconnect();
-            step.textContent = reset ? _('Connection interrupted. Checking reset status…') : _('Connection interrupted. Checking upgrade status…');
+            step.textContent = reset ? _('Connection interrupted. Checking factory reset status…') : _('Connection interrupted. Checking upgrade status…');
         }).finally(function() {
             polling = false;
         });
@@ -178,7 +184,7 @@ return baseclass.extend({
                 return firmware.then(function() {
                     const elapsed = E('span', {}, '0');
                     const step = E('p', { 'class': 'spinning' }, phases.validating());
-                    ui.showModal(_('Checking firmware…'), [
+                    ui.showModal(_('Checking image…'), [
                         step,
                         E('p', {}, [_('Elapsed time'), ' ', elapsed, ' ', _('seconds')])
                     ]);
@@ -190,18 +196,19 @@ return baseclass.extend({
 
                     const content = [
                         E('p', {}, [E('strong', {}, _('Upgrade mode')), ' ',
-                            retain ? _('Keep installed packages, settings and password.') : _('Reset settings and password.')]),
+                            retain ? _('Keep the current settings and password, and reinstall additional packages.') : _('Use the firmware defaults. Do not retain the current settings, password or additional packages.')]),
                         E('p', {}, _('Firmware Version') + ': ' + info[0]),
                         E('p', {}, ['SHA256: ', E('code', { 'style': 'overflow-wrap:anywhere' }, info[2])])
                     ];
                     if (retain && Number(info[3]) > 0)
-                        content.push(E('p', {}, [_('Extra packages to reinstall'), ' ', info[3]]));
+                        content.push(E('p', {}, [_('Additional packages to reinstall'), ' ', info[3]]));
 
+                    content.push(E('p', {}, _('The firmware file passed verification. Press Continue to start flashing.')));
                     content.push(E('div', { 'class': 'right' }, [
                         E('button', { 'class': 'cbi-button', 'click': function() { return cancel(info[2]); } },
                             _('Cancel')), ' ',
                         E('button', { 'class': 'cbi-button', 'click': function() { showOptions(info[2]); } },
-                            _('Change upgrade mode')), ' ',
+                            _('Change upgrade options')), ' ',
                         E('button', {
                             'class': 'cbi-button cbi-button-negative',
                             'click': ui.createHandlerFn(null, function() {
@@ -211,9 +218,9 @@ return baseclass.extend({
                                         ui.addNotification(null, E('p', {}, error?.message || String(error)));
                                     });
                             })
-                        }, _('Upgrade firmware'))
+                        }, _('Continue'))
                     ]));
-                    ui.showModal(_('Confirm upgrade'), content);
+                    ui.showModal(_('Flash image?'), content);
                 }).catch(function(error) {
                     ui.hideModal();
                     ui.addNotification(null, E('p', {}, error?.message || String(error)));

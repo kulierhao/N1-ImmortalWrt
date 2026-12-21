@@ -62,6 +62,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert plural==1 and blob[start:start+length].decode()=='固件维护'
     messages = {key: blob[start:start+length].decode() for key, _, start, length in entries}
     for official in ('Firmware Version', 'Reset to defaults', 'Perform reset', 'Rebooting…', 'Continue',
+                     'Checking image…', 'Verifying the uploaded image file.', 'Flash image?',
+                     'Flashing…', 'Image check failed:',
                      'Keep settings and retain the current configuration',
                      'Click "Generate archive" to download a tar archive of the current configuration files.'):
         assert m.sfh(official.encode()) not in messages

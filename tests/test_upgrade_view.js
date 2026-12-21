@@ -7,7 +7,10 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,
     '../files/common/www/luci-static/resources/n1/upgrade.js'), 'utf8');
 const translations = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/i18n/zh-cn.json'), 'utf8'));
-const messages = { 'Continue': '继续', 'Keep settings and retain the current configuration': '保留设置并继续使用当前配置', 'Reset to defaults': '重置为默认', 'Perform reset': '执行重置',
+const messages = {
+    'Checking image…': '正在检查固件文件…', 'Verifying the uploaded image file.': '正在校验上传的固件文件。',
+    'Flash image?': '刷写固件？', 'Flashing…': '正在刷入新固件…', 'Image check failed:': '固件文件校验失败：',
+    'Continue': '继续', 'Keep settings and retain the current configuration': '保留设置并继续使用当前配置', 'Reset to defaults': '重置为默认', 'Perform reset': '执行重置',
     'Firmware Version': '固件版本', 'Rebooting…': '正在重启…', Cancel: '取消', Close: '关闭', 'Upload has been cancelled': '上传已被取消', ...translations };
 
 function translate(text) {
@@ -31,20 +34,21 @@ function assertOptions(modal) {
 }
 
 function assertConfirmation(modal, keep, extras, digest = 'b'.repeat(64)) {
-    assert.equal(modal.title, '确认升级');
+    assert.equal(modal.title, '刷写固件？');
     const rows = [
-        '升级方式 ' + (keep ? '保留当前配置和登录密码，并重新安装额外软件包。' :
-            '使用新固件的默认配置，原登录密码和额外安装的软件包不会保留。'),
+        '更新方式 ' + (keep ? '保留当前设置和登录密码，并重新安装额外软件包。' :
+            '使用新固件的默认配置，不保留当前设置、登录密码及额外安装的软件包。'),
         '固件版本: 25.12.2',
         'SHA256: ' + digest
     ];
     if (keep && Number(extras) > 0)
         rows.push('需重新安装的额外软件包 ' + extras);
+    rows.push('固件文件已通过校验。点击“继续”开始刷入新固件。');
     assert.deepEqual(modal.children.slice(0, -1).map(textOf), rows);
 }
 
 assert.match(source, /'require baseclass';/);
-assert.match(translations['Checking image integrity, partition capacity and upgrade compatibility. Please wait…'], /请稍候/);
+assert.match(source, /_\('Verifying the uploaded image file\.'\)/);
 
 async function test(keep, fail, targetAddress, expectedHost,
     { change = false, replaced = false, extras = '0', writeFailure = false,
@@ -109,7 +113,9 @@ async function test(keep, fail, targetAddress, expectedHost,
             }
             if (statusPolls++ === 0) return { code: 0, stdout: 'checking\nunpacking' };
             if (checkFailure)
-                return { code: 0, stdout: 'failed\ntar: unexpected end of file' };
+                return { code: 0, stdout: checkFailure === 'reason'
+                    ? 'failed\nN1_ERROR: 固件校验失败，请通过 SSH 查看日志。'
+                    : 'failed\ntar: unexpected end of file' };
             const digest = replaced && checks > 1 ? 'c' : 'b';
             return { code: 0, stdout: ['checked', '25.12.2', 'a'.repeat(40), digest.repeat(64),
                                       extras, targetAddress].join('\n') };
@@ -132,9 +138,12 @@ async function test(keep, fail, targetAddress, expectedHost,
         await button(modal, '继续').attrs.click();
         assert.deepEqual(calls, [['reset', 'yes']]);
         assert.equal(textOf(modal.children[2]), '重启后，请使用 ' + targetAddress + ' 重新连接。');
+        assert.equal(modal.title, '正在重置…');
+        assert.equal(textOf(modal.children[3]), '切勿关闭电源！');
         for (let i = 0; i < 7; i++) {
             poll();
             await new Promise(setImmediate);
+            if (i === 2) assert.equal(modal.children[0].textContent, '正在恢复系统文件…');
         }
         assert.deepEqual(reconnects, [expectedHost]);
         return;
@@ -169,15 +178,17 @@ async function test(keep, fail, targetAddress, expectedHost,
     assert(!calls.some(args => args[0] === 'start'));
     if (fail || checkFailure) {
         assert.equal(modal, null);
-        assert.deepEqual(notifications, [fail ? '固件校验失败' : '固件校验失败，请通过 SSH 查看升级日志。']);
+        const expected = checkFailure === 'reason' ? '固件校验失败，请通过 SSH 查看日志。' :
+            '固件文件校验失败：请通过 SSH 查看更新日志。';
+        assert.deepEqual(notifications, [fail ? '固件校验失败' : expected]);
         return;
     }
     assertConfirmation(modal, keep, extras);
-    const checking = modals.find(modal => modal.title === '正在校验固件…');
+    const checking = modals.find(modal => modal.title === '正在检查固件文件…');
     assert.equal(checking.children[1].children[2].textContent, '2');
     assert.equal(textOf(checking.children[0]), '正在解压固件…');
     if (change) {
-        button(modal, '更改升级方式').attrs.click();
+        button(modal, '更改更新选项').attrs.click();
         assertOptions(modal);
         keep = !keep;
         inputs[inputs.length - 1].checked = keep;
@@ -200,24 +211,25 @@ async function test(keep, fail, targetAddress, expectedHost,
         await button(modal, '上传固件').attrs.click();
     }
     assertConfirmation(modal, keep, extras);
-    await button(modal, '升级固件').attrs.click();
+    await button(modal, '继续').attrs.click();
     assert.deepEqual(calls.find(args => args[0] === 'start'),
         ['start', keep ? 'keep' : 'clean', 'b'.repeat(64)]);
-    assert.equal(modal.title, '正在升级固件…');
+    assert.equal(modal.title, '正在刷入新固件…');
+    assert.equal(textOf(modal.children[3]), '切勿关闭电源！');
     assert.doesNotMatch(JSON.stringify(modal.children), /\b(?:\d{1,3}\.){3}\d{1,3}\b/);
-    assert.equal(textOf(modal.children[2]), keep ? '重启后请用当前管理地址重新连接。' :
-        '请使用固件发布说明中的默认地址重新连接。');
+    assert.equal(textOf(modal.children[2]), keep ? '重启后请使用当前管理地址重新连接。' :
+        '重启后请使用默认管理地址重新连接。');
     if (writeFailure) {
         poll();
         await new Promise(setImmediate);
-        assert.equal(modal.title, '升级失败');
+        assert.equal(modal.title, '固件更新失败');
         assert.equal(textOf(modal.children[0]), '写入校验未通过');
         assert.equal(reconnects.length, 0);
         return;
     }
-    for (const phase of ['正在检查镜像完整性、分区容量和升级兼容性，请稍候。',
-        '正在准备配置和额外软件包…', '正在写入新系统…', '正在校验写入的系统…',
-        '正在更新启动文件…', '正在完成升级…', '正在重启…']) {
+    for (const phase of ['正在校验上传的固件文件。',
+        '正在准备固件更新…', '正在写入备用系统分区…', '正在校验系统文件…',
+        '正在更新启动文件…', '正在完成固件更新…', '正在重启…']) {
         assert.equal(reconnects.length, 0, 'Do not reconnect before reboot');
         poll();
         await new Promise(setImmediate);
@@ -281,6 +293,7 @@ async function testShutdown() {
     await test(true, true);
     await test(true, false, '', null, { uploadFailure: true });
     await test(true, false, '', null, { checkFailure: true });
+    await test(true, false, '', null, { checkFailure: 'reason' });
     await test(true, false, '192.168.2.253', '10.20.3.42:8443', { extras: '2' });
     await test(false, false, '192.168.2.253', null, { writeFailure: true });
     await test(false, false, '192.168.2.253', '192.168.2.253', { disconnectOnReboot: true });
