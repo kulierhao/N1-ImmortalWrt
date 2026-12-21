@@ -30,8 +30,7 @@ jobs:
 
       - name: 准备源码检查环境
         run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-yaml python3-cryptography zstd kmod qemu-user
+          bash scripts/install-ci-deps.sh python3-yaml python3-cryptography zstd kmod qemu-user
 
       - name: 检查源码
         run: bash scripts/check-source.sh
