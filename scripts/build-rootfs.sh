@@ -49,7 +49,7 @@ verify "$CARBON_APK_SHA256" "$ib/packages/$CARBON_APK"
 make -C "$ib" _check_keys
 "$ib/staging_dir/host/bin/apk" --keys-dir "$work/carbon-keys" verify "$ib/packages/$CARBON_APK"
 make -C "$ib" package_index
-python3 "$project/tests/test_packages_real.py" "$ib/staging_dir/host/bin/apk"
+python3 "$project/tests/test_packages_real.py" "$ib/staging_dir/host/bin/apk" "$output/migration.tar"
 [[ -s "$ib/keys/local-private-key.pem" && -s "$ib/keys/local-public-key.pem" && -s "$ib/packages/packages.adb" ]] || {
     echo 'Local signed APK index was not generated; refusing to continue' >&2
     exit 1

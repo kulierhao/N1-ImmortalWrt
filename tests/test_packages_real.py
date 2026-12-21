@@ -69,6 +69,11 @@ with tempfile.TemporaryDirectory() as temporary:
         for name in ['root', 'etc', 'bin', 'sbin', 'lib', 'opt', 'usr', 'www']:
             archive.add(image / name, arcname=name)
     write(factory / 'system-files.sha256', hashlib.sha256(b'core').hexdigest() + '  usr/bin/core\n')
+    # Transfer only the signed data packages and public key to the ARM runner.
+    if len(sys.argv) == 3:
+        with tarfile.open(sys.argv[2], 'w') as bundle:
+            for name in ('image', 'repo'):
+                bundle.add(base / name, arcname=name)
     live = base / 'live'
     write(live / 'etc/apk/world', 'base\nextra-app\n')
     stage = base / 'stage'

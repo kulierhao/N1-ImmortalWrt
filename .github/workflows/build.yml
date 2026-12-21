@@ -23,8 +23,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    name: 源码与构建配置检查
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: 检出项目源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 安装检查依赖
+        run: sudo apt-get update && sudo apt-get install -y python3-yaml python3-cryptography zstd
+
+      - name: 检查源码与构建配置
+        run: |
+          bash scripts/check-source.sh
+          python3 tests/test_upstream_resolver.py
+          python3 tests/test_build_workflow.py
+
   build:
-    name: 固件构建
+    name: 软件源检查与固件打包
+    needs: preflight
+    outputs:
+      artifact: ${{ steps.staging.outputs.artifact-id }}
+      number: ${{ steps.series_number.outputs.number }}
+      tag: ${{ steps.upstream.outputs.release_tag }}
+      digest: ${{ steps.digest.outputs.sha256 }}
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -46,12 +72,6 @@ jobs:
             rsync curl jq python3 python3-yaml python3-cryptography unzip tar gzip file binutils \
             openssl fakeroot gawk gettext libncurses-dev libssl-dev perl \
             xsltproc bzip2 xz-utils p7zip-full u-boot-tools
-
-      - name: 检查源码与构建配置
-        run: |
-          bash scripts/check-source.sh
-          python3 tests/test_upstream_resolver.py
-          python3 tests/test_build_workflow.py
 
       - name: 核对内核系列发布编号
         id: series_number
@@ -111,7 +131,6 @@ jobs:
           python3 tests/test_packages.py
           python3 tests/test_native_flash.py
           python3 tests/test_backup.py
-          python3 tests/test_upstream_resolver.py
           python3 tests/test_carbon_update.py
           node tests/test_upgrade_view.js
 
@@ -124,6 +143,75 @@ jobs:
         env:
           N1_BUILD_NUMBER: ${{ steps.series_number.outputs.number }}
         run: bash scripts/package-n1.sh .work/flippy
+
+      - name: 记录镜像校验值
+        id: digest
+        run: |
+          cd dist/release
+          sha256sum -c SHA256SUMS
+          echo "sha256=$(sha256sum -- *.img.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: 暂存待验证的构建文件
+        id: staging
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unverified-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/release/
+            dist/*.json
+            dist/*.txt
+            dist/*.manifest
+            dist/*.config
+            dist/*.env
+            dist/*.log
+            dist/migration.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: 保留失败记录
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: n1-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/*.log
+            dist/*.txt
+            dist/*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  migration:
+    name: ARM64 软件迁移、升级与恢复测试
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - name: 检出项目源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 下载本次构建文件
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+
+      - name: 安装测试依赖
+        run: sudo apt-get update && sudo apt-get install -y btrfs-progs dosfstools util-linux
+
+      - name: 验证软件迁移、双分区切换和恢复出厂设置
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -o pipefail
+          echo "$DIGEST  dist/release/$TAG.img.gz" | sha256sum -c -
+          sudo unshare --mount --propagation private --pid --fork --mount-proc \
+            bash tests/test_image_arm64.sh "$GITHUB_SHA" 2>&1 | tee dist/migration-audit.txt
+          echo "$DIGEST  dist/release/$TAG.img.gz" | sha256sum -c - >> dist/migration-audit.txt
 
       - name: 保留构建的精简校验记录
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -139,6 +227,7 @@ jobs:
             dist/rootfs-attributes.json
             dist/kernel-audit.json
             dist/image-audit.txt
+            dist/migration-audit.txt
             dist/release/SHA256SUMS
           retention-days: 90
           if-no-files-found: error
@@ -146,8 +235,8 @@ jobs:
       - name: 记录测试包编号
         id: candidate
         env:
-          NUMBER: ${{ steps.series_number.outputs.number }}
-          TAG: ${{ steps.upstream.outputs.release_tag }}
+          NUMBER: ${{ needs.build.outputs.number }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           test -s "dist/release/$TAG.img.gz"
           key="r$NUMBER-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -180,10 +269,24 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: n1-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: n1-migration-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             dist/*.log
             dist/*.txt
             dist/*.json
           if-no-files-found: ignore
           retention-days: 30
+
+  cleanup:
+    name: 清理临时构建文件
+    if: always() && needs.build.outputs.artifact != ''
+    needs: [build, migration]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: 删除待验证的临时文件
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT"

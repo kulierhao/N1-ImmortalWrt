@@ -395,7 +395,16 @@ printf '%s %s %s\\n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE" "$PACKIT_COMMIT"
 print('6.18 releases, revision numbering, titles, image names, checksums and retries passed.')
 
 # Simulate the boundary between manual builds and releases without contacting GitHub.
-candidate_step = next(s for s in build_steps if s.get('id') == 'candidate')
+migration = workflow['jobs']['migration']
+assert workflow['jobs']['build']['needs'] == 'preflight'
+assert migration['needs'] == 'build' and migration['runs-on'] == 'ubuntu-24.04-arm'
+arm_steps = migration['steps']
+verify = next(i for i, s in enumerate(arm_steps) if 'test_image_arm64.sh' in s.get('run', ''))
+assert 'set -o pipefail' in arm_steps[verify]['run']
+assert 'if' not in arm_steps[verify] and 'continue-on-error' not in arm_steps[verify]
+assert all('N1-ImmortalWrt-' not in str(s.get('with', {})) for s in build_steps + arm_steps[:verify])
+assert any(s['name'] == '上传测试固件' for s in arm_steps[verify+1:])
+candidate_step = next(s for s in arm_steps if s.get('id') == 'candidate')
 assert 'register' not in workflow['jobs'] and workflow['permissions']['contents'] == 'read'
 download = next(s for s in release_job['steps'] if 'CANDIDATE' in s.get('env', {}))
 assert download['run'] == 'bash scripts/download-candidate.sh'
