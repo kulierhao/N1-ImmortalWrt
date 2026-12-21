@@ -126,7 +126,9 @@ sample=etc/homeproxy/rules/n1-test
 [[ $(cat "$work/result/$sample") == keep && $(stat -c %a "$work/result/$sample") == 600 ]]
 cp "$work/result/etc/n1-build/factory.sha256" "$live/etc/n1-build/"
 umount "$work/result"
-rmdir "$live/stage/next/boot-backup" "$live/stage/next"
+# install runs without the device worker's EXIT trap. Both staging
+# directories must have been emptied by the two successful moves.
+rmdir "$live/stage/next/boot-backup" "$live/stage/next/factory" "$live/stage/next"
 run_inside "$b" "$a" <<'ARM'
 source /test-upgrade
 trap 'echo "ARM64 test failed: $BASH_COMMAND (line $LINENO)" >&2' ERR
