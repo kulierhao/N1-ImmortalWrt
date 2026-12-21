@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Use ImageBuilder's real APK against signed, data-only test packages."""
-import hashlib
+import shutil
 import os
 import shlex
 import subprocess
@@ -56,24 +56,18 @@ with tempfile.TemporaryDirectory() as temporary:
         run(command)
     run([APK, '--keys-dir', public.parent, '--sign-key', key, 'mkndx', '--output', repo / 'packages.adb',
          *sorted(repo.glob('*.apk'))])
-    image = base / 'image'
-    write(image / 'etc/apk/keys/test.pem', public.read_text())
-    write(image / 'etc/apk/repositories.d/distfeeds.list', str(repo / 'packages.adb') + '\n')
+    # Reproduce the runner handoff with no access to the original repository.
+    bundle_path = Path(sys.argv[2]) if len(sys.argv) == 3 else base / 'migration.tar'
+    with tarfile.open(bundle_path, 'w') as bundle:
+        bundle.add(public, arcname='test.pem')
+        bundle.add(repo, arcname='repo')
+    shutil.rmtree(repo)
+    fixture = base / 'relocated'
+    with tarfile.open(bundle_path) as bundle:
+        bundle.extractall(fixture, filter='data')
+    run(['bash', PROJECT / 'tests/prepare_migration.sh', fixture, APK])
+    image = fixture / 'image'
     mode = [] if os.geteuid() == 0 else ['--usermode']
-    run([APK, '--root', image, '--arch', 'aarch64_generic', 'add', '--initdb', *mode, 'base'])
-    for name in ['root', 'etc', 'bin', 'sbin', 'lib', 'opt', 'usr', 'www']:
-        (image / name).mkdir(exist_ok=True)
-    factory = image / '.factory'
-    factory.mkdir()
-    with tarfile.open(factory / 'rootfs.tar.gz', 'w:gz') as archive:
-        for name in ['root', 'etc', 'bin', 'sbin', 'lib', 'opt', 'usr', 'www']:
-            archive.add(image / name, arcname=name)
-    write(factory / 'system-files.sha256', hashlib.sha256(b'core').hexdigest() + '  usr/bin/core\n')
-    # Transfer only the signed data packages and public key to the ARM runner.
-    if len(sys.argv) == 3:
-        with tarfile.open(sys.argv[2], 'w') as bundle:
-            for name in ('image', 'repo'):
-                bundle.add(base / name, arcname=name)
     live = base / 'live'
     write(live / 'etc/apk/world', 'base\nextra-app\n')
     stage = base / 'stage'

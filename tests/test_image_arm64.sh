@@ -31,18 +31,21 @@ mount -t btrfs -o ro,rescue=nologreplay,subvolid=5 "${source_disk}p2" "$work/ima
 cmp dist/build-revision.txt "$work/image/etc/n1-build/build-revision"
 (cd "$work/image/.factory"; sha256sum -c SHA256SUMS)
 tar -xzpf "$work/image/.factory/rootfs.tar.gz" -C "$live"
-mkdir -p "$live"/{boot,tmp,dev,sys,proc,image,stage,fixture}
+mkdir -p "$live"/{boot,tmp/lock,dev,sys,proc,run,mnt,image,stage,fixture}
+chmod 1777 "$live/tmp"
 ln -s tmp "$live/var"
 ln -s lib "$live/lib64"
 mount --bind "$work/image" "$live/image"
 mount --bind /sys "$live/sys"
 mount -o remount,bind,ro "$live/sys"
 mount -t proc proc "$live/proc"
+ln -s /proc/self/fd "$live/dev/fd"
 for dev in null zero random urandom; do
     touch "$live/dev/$dev"
     mount --bind "/dev/$dev" "$live/dev/$dev"
 done
 tar -xf dist/migration.tar -C "$live/fixture"
+cp tests/prepare_migration.sh "$live/fixture/"
 # Expose only the disposable loop devices. No host disks or boot partition.
 for slot in boot a b shared; do
     size=2G
@@ -78,7 +81,7 @@ trap 'echo "ARM64 test failed: $BASH_COMMAND (line $LINENO)" >&2' ERR
 source /usr/libexec/n1/packages.sh
 echo 'Checking signed package migration on ARM64'
 cd /fixture
-echo /fixture/repo/packages.adb > image/etc/apk/repositories.d/distfeeds.list
+bash /fixture/prepare_migration.sh /fixture
 mkdir -p live/etc/apk /stage/work
 df -Pk /stage/work /stage /boot
 printf 'base\nextra-app\n' > live/etc/apk/world
@@ -86,6 +89,8 @@ n1_prepare_packages /fixture/live /fixture/image /stage/work
 [[ $(cat "$prepared_root/usr/bin/extra-app") == app ]]
 [[ $(cat "$prepared_root/usr/lib/extra-dep/data") == dependency ]]
 grep -Fx extra-app "$prepared_root/etc/apk/world"
+apk --root "$prepared_root" --no-network info -e extra-app
+apk --root "$prepared_root" --no-network info -e extra-dep
 cd /
 echo 'Checking upgrade with HomeProxy settings'
 stage=/stage
