@@ -30,6 +30,17 @@ mount -t btrfs -o ro,rescue=nologreplay,subvolid=5 "${source_disk}p2" "$work/ima
 [[ $(cat "$work/image/etc/n1-build/source-commit") == "$1" ]]
 cmp dist/build-revision.txt "$work/image/etc/n1-build/build-revision"
 (cd "$work/image/.factory"; sha256sum -c SHA256SUMS)
+# Test defaults in a separate copy, with no live host devices or kernel mounts.
+preset=$work/preset
+mkdir -p "$preset"/{tmp,dev,fixture}
+ln -s tmp "$preset/var"
+ln -s lib "$preset/lib64"
+tar -xzpf "$work/image/.factory/rootfs.tar.gz" -C "$preset"
+mknod -m 666 "$preset/dev/null" c 1 3
+mknod -m 666 "$preset/dev/urandom" c 1 9
+cp tests/check_firstboot.sh "$preset/fixture/firstboot-test"
+env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C chroot "$preset" /bin/sh /fixture/firstboot-test
+
 tar -xzpf "$work/image/.factory/rootfs.tar.gz" -C "$live"
 mkdir -p "$live"/{boot,tmp/lock,dev,sys,proc,run,mnt,image,stage,fixture}
 chmod 1777 "$live/tmp"

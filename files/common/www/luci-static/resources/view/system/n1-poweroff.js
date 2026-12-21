@@ -9,17 +9,18 @@ return view.extend({
     render: function() {
         return E('div', {}, [
             E('h2', {}, _('Power off')),
-            E('p', {}, _('Shut down this device.')),
+            E('p', {}, _('Shuts down the operating system of your device')),
+            E('hr'),
             E('button', {
-                'class': 'cbi-button cbi-button-negative',
+                'class': 'cbi-button cbi-button-negative important',
                 'click': function() {
                     ui.showModal(_('Confirm shutdown'), [
-                        E('p', {}, _('Shut down the device? Network connections will be lost.')),
+                        E('p', {}, _('The network connection will be interrupted. Continue?')),
                         E('div', { 'class': 'right' }, [
-                            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+                            E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
                             ' ',
                             E('button', {
-                                'class': 'cbi-button cbi-button-negative',
+                                'class': 'btn cbi-button-negative important',
                                 'click': function() {
                                     ui.showModal(_('Shutting down…'), E('p', {}, _('Please wait for the device to shut down.')));
                                     return fs.exec('/sbin/poweroff').then(function(result) {
@@ -34,7 +35,7 @@ return view.extend({
                         ])
                     ]);
                 }
-            }, _('Power off'))
+            }, _('Perform shutdown'))
         ]);
     },
     handleSave: null,

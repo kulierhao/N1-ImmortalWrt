@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 # N1-specific configuration backup interface; not an eMMC image backup.
 set -eu
+# LuCI may select a language, never an arbitrary process environment.
+case "${1:-}" in
+    --lang=zh-cn|--lang=en) export N1_LANG="${1#--lang=}"; shift ;;
+esac
 archive=/.reserved/openwrt_config.tar.gz
 incoming=/tmp/n1-config.tar.gz
 die() { echo "$*" >&2; exit 1; }

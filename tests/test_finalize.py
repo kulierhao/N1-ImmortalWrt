@@ -193,7 +193,9 @@ if [ "$action" = disable ]; then rm -f "$TEST_RC"/K??"${initscript##*/}"; fi
         helper = (root / 'usr/sbin/balethirq.pl').read_text()
         upstream_helper = (packit / 'files/balethirq.pl').read_text()
         boundary = 'sub get_eth_offload_status'
-        assert helper.split(boundary)[0] == upstream_helper.split(boundary)[0]
+        variable = 'my $value = exists $ENV{N1_RFS_FLOWS} ? 0 + $ENV{N1_RFS_FLOWS} : 32768;'
+        assert helper.count(variable) == 1
+        assert helper.split(boundary)[0].replace(variable, 'my $value = 32768;') == upstream_helper.split(boundary)[0]
         tools = base / 'tools'
         tools.mkdir()
         calls = base / 'ethtool.calls'

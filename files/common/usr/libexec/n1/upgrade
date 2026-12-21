@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: 2026 SpadesV
 # N1 dual-rootfs layout follows unifreq/openwrt_packit. Never writes bootloader.
 set -Eeuo pipefail
+# LuCI may select a language, never an arbitrary process environment.
+case "${1:-}" in
+    --lang=zh-cn|--lang=en) export N1_LANG="${1#--lang=}"; shift ;;
+esac
 source /usr/libexec/n1/mounts.sh
 umask 077
 image_loop=''

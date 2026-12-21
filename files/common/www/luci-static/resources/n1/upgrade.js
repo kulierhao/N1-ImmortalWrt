@@ -9,14 +9,14 @@ function failureReason(output) {
     return /^N1_ERROR: (.+)$/m.exec(output || '')?.[1];
 }
 
-// Pass the active LuCI language to rpcd without changing the command arguments.
-function commandEnv() {
-    const lang = document.documentElement.lang;
-    return { N1_LANG: /^zh(?:[-_]|$)/i.test(lang) ? 'zh-cn' : 'en' };
+// rpcd rejects file.exec environment variables on authenticated requests.
+function commandArgs(args) {
+    const chinese = /^zh(?:[-_]|$)/i.test(document.documentElement.lang);
+    return [chinese ? '--lang=zh-cn' : '--lang=en', ...args];
 }
 
 function run(args) {
-    return fs.exec('/usr/libexec/n1/upgrade', args, commandEnv()).catch(function() {
+    return fs.exec('/usr/libexec/n1/upgrade', commandArgs(args)).catch(function() {
         throw new Error(_('Cannot contact the device. Please try again.'));
     }).then(function(result) {
         if (result.code !== 0)
@@ -128,25 +128,28 @@ function monitor(keep, defaultAddress, reset = false) {
 
 return baseclass.extend({
     lanAddresses: lanAddresses,
-    commandEnv: commandEnv,
+    commandArgs: commandArgs,
 
     handleReset: function() {
-        ui.showModal(_('Reset to defaults'), [
-            E('p', {}, _('This will remove your settings, login password and additional packages. User data on the shared partition will be preserved. Continue?')),
-            E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
-            E('button', {
-                'class': 'cbi-button cbi-button-negative important',
-                'click': ui.createHandlerFn(null, async function() {
-                    try {
-                        const address = await run(['reset', 'yes']);
-                        monitor(false, lanAddresses(address)[0], true);
-                    }
-                    catch (error) {
-                        ui.hideModal();
-                        ui.addNotification(null, E('p', {}, error.message));
-                    }
-                })
-            }, _('Perform reset'))
+        ui.showModal(_('Reset to defaults?'), [
+            E('p', {}, _('Restore the current firmware defaults and remove additional packages, settings and passwords. Shared user data is retained.')),
+            E('p', {}, _('The device will reboot and use the default management address.')),
+            E('div', { 'class': 'right' }, [
+                E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+                E('button', {
+                    'class': 'btn cbi-button-negative',
+                    'click': ui.createHandlerFn(null, async function() {
+                        try {
+                            const address = await run(['reset', 'yes']);
+                            monitor(false, lanAddresses(address)[0], true);
+                        }
+                        catch (error) {
+                            ui.hideModal();
+                            ui.addNotification(null, E('p', {}, error.message));
+                        }
+                    })
+                }, _('Continue'))
+            ])
         ]);
     },
 
@@ -218,9 +221,9 @@ return baseclass.extend({
             });
 
             ui.showModal(_('Firmware upgrade options'), [
-                E('p', {}, E('label', {}, [keep, ' ', _('Keep packages and settings')])),
-                E('p', {}, _('Additional packages are reinstalled during the upgrade when selected.')),
-                E('p', {}, _('If cleared, use the new firmware defaults without keeping the current password or additional packages.')),
+                E('p', {}, E('label', {}, [keep, ' ', _('Keep settings and retain the current configuration')])),
+                E('p', {}, _('Keep the current configuration and password, and reinstall additional packages. If the packages are incompatible, the upgrade will be aborted.')),
+                E('p', {}, _('If cleared, the new firmware defaults will be used. Current settings, password and additional packages will not be retained.')),
                 E('div', { 'class': 'right' }, [
                     E('button', { 'class': 'cbi-button', 'click': function() { return cancel(verifiedDigest); } },
                         _('Cancel')), ' ',

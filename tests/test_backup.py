@@ -75,6 +75,10 @@ with tempfile.TemporaryDirectory() as temp:
     archive('etc/config/network')
     result = subprocess.run([str(helper), 'restore'], capture_output=True, text=True)
     assert result.returncode == 7, result.stderr
+    backend.write_text('#!/bin/sh\n[ "$*" = -p ] || exit 1\necho "$N1_LANG"\n')
+    for lang in ('en', 'zh-cn'):
+        assert subprocess.check_output([str(helper), '--lang=' + lang, 'list'], text=True).strip() == lang
+    assert subprocess.run([str(helper), '--lang=other', 'list'], capture_output=True).returncode != 0
     backend.write_text('#!/bin/sh\n[ "$N1_BACKUP_NO_REBOOT" = 1 ] || exit 9\necho "Backup restored"\n')
     uci = base / 'uci'
     uci.write_text('''#!/bin/sh

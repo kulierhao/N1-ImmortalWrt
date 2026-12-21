@@ -17,7 +17,6 @@ set_logo() {
 }
 
 start() {
-    set_logo on
     # Also block radios already probed before module blacklists were processed.
     local radio
     for radio in /sys/class/rfkill/rfkill*/soft; do
@@ -51,5 +50,5 @@ start() {
     [ "$failed" -eq 0 ] || logger -t n1-hardware 'CPU preset incomplete; inspect sysfs'
 }
 
-boot() { start; }
-stop() { set_logo on; }
+boot() { set_logo on; start; }
+shutdown() { set_logo on; }

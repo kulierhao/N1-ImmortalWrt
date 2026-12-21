@@ -219,7 +219,12 @@ grep -Fxq '/usr/libexec/platform/packet-steering.sh >/dev/null 2>&1' "$root/etc/
 cmp "$project/files/common/etc/init.d/n1-hardware" "$root/etc/init.d/n1-hardware"
 cmp "$root/etc/banner" "$root/.snapshots/etc-000/banner"
 cmp "$root/etc/rc.local.orig" "$root/.snapshots/etc-000/rc.local.orig"
-grep -Fxq '    echo 0 > /sys/class/leds/n1:white:status/brightness' "$root/etc/rc.local"
+cmp "$project/files/common/etc/uci-defaults/zz-spadesv-led" "$root/etc/uci-defaults/zz-spadesv-led"
+[[ -L "$root/etc/rc.d/S96led" && -x "$root/etc/init.d/led" ]]
+if grep -Fq 'n1:white:status' "$root/etc/rc.local" "$root/etc/rc.local.orig"; then
+    echo 'rc.local must not override LuCI LED settings' >&2
+    exit 1
+fi
 [[ $(wc -l < "$root/etc/model_database.txt") -eq 1 ]]
 cp "$root/etc/n1-build/native-audit.json" "$project/dist/native-audit.json"
 (cd "$root"; sha256sum usr/sbin/balethirq.pl etc/balance_irq \

@@ -61,12 +61,14 @@ with tempfile.TemporaryDirectory() as tmp:
     key,plural,start,length=next(e for e in entries if e[0]==m.sfh(b'Firmware Maintainer'))
     assert plural==1 and blob[start:start+length].decode()=='固件维护'
     messages = {key: blob[start:start+length].decode() for key, _, start, length in entries}
-    for official in ('Firmware Version', 'Reset to defaults', 'Perform reset', 'Rebooting…'):
+    for official in ('Firmware Version', 'Reset to defaults', 'Perform reset', 'Rebooting…', 'Continue',
+                     'Keep settings and retain the current configuration',
+                     'Click "Generate archive" to download a tar archive of the current configuration files.'):
         assert m.sfh(official.encode()) not in messages
-    assert messages[m.sfh(b'Additional packages are reinstalled during the upgrade when selected.')] == \
-        '勾选后，升级时会重新安装额外软件包。'
-    assert messages[m.sfh(b'If cleared, use the new firmware defaults without keeping the current password or additional packages.')] == \
-        '取消勾选，将使用新固件的默认配置，原登录密码和额外安装的软件包不会保留。'
+    assert messages[m.sfh(b'Keep the current configuration and password, and reinstall additional packages. If the packages are incompatible, the upgrade will be aborted.')] == \
+        '保留当前配置和登录密码，并重新安装额外软件包。如果软件包不兼容，将停止更新。'
+    assert messages[m.sfh(b'If cleared, the new firmware defaults will be used. Current settings, password and additional packages will not be retained.')] == \
+        '取消勾选将使用新固件的默认配置，不保留当前设置、登录密码及额外安装的软件包。'
     assert m.sfh(b'Do not disconnect power. Keep a bootable USB drive for recovery.') not in messages
     assert "href: 'https://github.com/spadesv/N1-ImmortalWrt'" in result
     assert "rel: 'noopener noreferrer'" in result

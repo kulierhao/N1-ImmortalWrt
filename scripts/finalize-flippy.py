@@ -46,6 +46,10 @@ for src, dst in {
 # N1 eth0 has no TCP segmentation offload. Keep IRQ/RPS and supported features.
 irq_helper = root / 'usr/sbin/balethirq.pl'
 irq_text = irq_helper.read_text()
+# Keep the upstream IRQ masks, but honor LuCI's per-queue flow setting.
+rfs = 'my $value = 32768;'
+assert irq_text.count(rfs) == 1, 'Unknown Flippy RFS policy'
+irq_text = irq_text.replace(rfs, 'my $value = exists $ENV{N1_RFS_FLOWS} ? 0 + $ENV{N1_RFS_FLOWS} : 32768;')
 offload_loop = 'for my $offload (@offloads) {'
 assert irq_text.count(offload_loop) == 1, 'Unknown Flippy offload loop'
 irq_helper.write_text(irq_text.replace(offload_loop, offload_loop +
@@ -110,11 +114,6 @@ for name in ['etc/rc.local', 'etc/rc.local.orig']:
     assert s.count('exit 0') == 1, f'Unknown rc.local layout: {name}'
     tail = '''/usr/libexec/n1/network-sync.sh
 /usr/libexec/platform/packet-steering.sh >/dev/null 2>&1
-# Late init marker; services may still be starting.
-if [ -d /sys/class/leds/n1:white:status ]; then
-    echo none > /sys/class/leds/n1:white:status/trigger
-    echo 0 > /sys/class/leds/n1:white:status/brightness
-fi
 '''
     rc.write_text(s.replace('exit 0', tail + 'exit 0'))
 rcd = root / 'etc/rc.d'

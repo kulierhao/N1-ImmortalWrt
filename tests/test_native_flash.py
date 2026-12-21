@@ -57,6 +57,9 @@ assert "/sbin/sysupgrade" not in patched
 assert "handleSysupgradeConfirm" not in patched
 assert "handleFirstboot" not in patched
 assert patched.count("L.bind(n1Upgrade.handleReset, n1Upgrade)") == 1
+assert patched.index("'reset', _('Reset to defaults')") < patched.index("'restore', _('Restore backup')")
+assert "o.inputstyle = 'negative';" in patched
+assert 'Click "Generate archive" to download a tar archive' in patched
 assert "handleBlock" not in patched
 for invalid in (
     source.replace("\thandleBlock(", "\thandleOther("),
@@ -133,12 +136,17 @@ runtime = r'''
 const assert = require('node:assert/strict');
 const { flash, upgrade } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 const n1Upgrade = new Function('baseclass', 'document', upgrade)({ extend: x => x }, { documentElement: { lang: 'en' } });
-assert.equal(n1Upgrade.commandEnv().N1_LANG, 'en');
+assert.deepEqual(n1Upgrade.commandArgs(['list']), ['--lang=en', 'list']);
 async function test(code, reject, restored = '', expectedHosts = []) {
     const notifications = [];
     const reconnects = [];
     let hidden = 0, submitted = 0;
-    const api = { exec: async () => {
+    const calls = [];
+    const api = { exec: async (command, args, env) => {
+        assert.equal(command, '/usr/libexec/n1/backup');
+        assert.equal(env, undefined);
+        assert.equal(args[0], '--lang=en');
+        calls.push(args[1]);
         if (reject) throw new Error('RPC failure');
         return { code, stdout: restored, stderr: code ? 'restore failed' : '' };
     }};
@@ -188,6 +196,8 @@ async function test(code, reject, restored = '', expectedHosts = []) {
     event.currentTarget = null;
     await pending;
     assert.equal(submitted, 1);
+    await view.handleBackupList({});
+    assert.deepEqual(calls, ['restore', 'create', 'list']);
     assert.equal(notifications.length, 0);
 
     const path = '/etc/amlogic_backup_list.conf';

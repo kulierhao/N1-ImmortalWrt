@@ -134,6 +134,7 @@ jobs:
         run: |
           python3 tests/test_install_modes.py .work/flippy/files/openwrt-install-amlogic
           python3 tests/test_finalize.py .work/flippy
+          python3 tests/test_steering.py
           python3 tests/test_network_sync.py
           python3 tests/test_maintenance.py .work/flippy
           python3 tests/test_status.py

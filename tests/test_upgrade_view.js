@@ -7,7 +7,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,
     '../files/common/www/luci-static/resources/n1/upgrade.js'), 'utf8');
 const translations = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/i18n/zh-cn.json'), 'utf8'));
-const messages = { 'Reset to defaults': '重置为默认', 'Perform reset': '执行重置',
+const messages = { 'Continue': '继续', 'Keep settings and retain the current configuration': '保留设置并继续使用当前配置', 'Reset to defaults': '重置为默认', 'Perform reset': '执行重置',
     'Firmware Version': '固件版本', 'Rebooting…': '正在重启…', Cancel: '取消', Close: '关闭', 'Upload has been cancelled': '上传已被取消', ...translations };
 
 function translate(text) {
@@ -22,11 +22,11 @@ function textOf(node) {
 }
 
 function assertOptions(modal) {
-    assert.equal(modal.title, '固件升级选项');
+    assert.equal(modal.title, '固件更新选项');
     assert.deepEqual(modal.children.slice(0, -1).map(node => textOf(node).trim()), [
-        '保留当前配置和登录密码',
-        '勾选后，升级时会重新安装额外软件包。',
-        '取消勾选，将使用新固件的默认配置，原登录密码和额外安装的软件包不会保留。'
+        '保留设置并继续使用当前配置',
+        '保留当前配置和登录密码，并重新安装额外软件包。如果软件包不兼容，将停止更新。',
+        '取消勾选将使用新固件的默认配置，不保留当前设置、登录密码及额外安装的软件包。'
     ]);
 }
 
@@ -83,7 +83,8 @@ async function test(keep, fail, targetAddress, expectedHost,
         awaitReconnect: host => reconnects.push(host)
     };
     const api = { exec: async (command, args, env) => {
-        assert.equal(env.N1_LANG, "zh-cn");
+        assert.equal(env, undefined);
+        assert.equal(args.shift(), '--lang=zh-cn');
         assert.equal(command, '/usr/libexec/n1/upgrade');
         calls.push(args);
         if (fail && args[0] === 'check')
@@ -122,11 +123,13 @@ async function test(keep, fail, targetAddress, expectedHost,
     assert.equal(extensions, 1, 'LuCI module must extend baseclass');
     if (reset) {
         view.handleReset();
-        assert.match(textOf(modal), /保留共享分区中的用户数据/);
+        assert.equal(modal.title, '重置为默认？');
+        assert.match(textOf(modal), /共享分区中的用户数据将保留/);
+        assert.match(textOf(modal), /设备将重启，并使用默认管理地址/);
         button(modal, '取消').attrs.click();
         assert.deepEqual(calls, []);
         view.handleReset();
-        await button(modal, '执行重置').attrs.click();
+        await button(modal, '继续').attrs.click();
         assert.deepEqual(calls, [['reset', 'yes']]);
         assert.equal(textOf(modal.children[2]), '重启后，请使用 ' + targetAddress + ' 重新连接。');
         for (let i = 0; i < 7; i++) {
@@ -247,7 +250,11 @@ async function testShutdown() {
         const E = (tag, attrs, children) => ({ tag, attrs, children });
         const view = new Function('view', 'fs', 'ui', 'E', '_', shutdown)(
             { extend: x => x }, api, ui, E, translate);
-        view.render().children[2].attrs.click();
+        const button = view.render().children.find(node => node.tag === 'button');
+        assert.equal(button.children, '执行关机');
+        assert.equal(button.attrs.class, 'cbi-button cbi-button-negative important');
+        button.attrs.click();
+        assert.equal(modal[1].children[2].attrs.class, 'btn cbi-button-negative important');
         await modal[1].children[2].attrs.click();
         if (result === 0) {
             assert(modal && !error);
