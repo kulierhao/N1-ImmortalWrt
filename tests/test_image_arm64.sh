@@ -44,9 +44,10 @@ for dev in null zero random urandom; do
 done
 tar -xf dist/migration.tar -C "$live/fixture"
 # Expose only the disposable loop devices. No host disks or boot partition.
-for slot in boot a b; do
+for slot in boot a b shared; do
     size=2G
     [[ $slot != boot ]] || size=512M
+    [[ $slot != shared ]] || size=4G
     truncate -s "$size" "$work/$slot"
     device=$(losetup -f --show "$work/$slot")
     loops+=("$device")
@@ -56,6 +57,11 @@ done
 boot=${loops[1]}
 a=${loops[2]}
 b=${loops[3]}
+# BusyBox df resolves paths against the mounts visible inside the chroot.
+# Use a disposable shared filesystem for both package and upgrade staging.
+shared=${loops[4]}
+mkfs.btrfs -q -m single "$shared"
+mount -t btrfs "$shared" "$live/stage"
 mkfs.vfat -F32 -n EMMC_BOOT "$boot"
 mount -t vfat "$boot" "$live/boot"
 mkfs.btrfs -q -m single "$a"
@@ -68,13 +74,15 @@ run_inside() {
 }
 run_inside "$a" "$b" <<'ARM'
 source /test-upgrade
+trap 'echo "ARM64 test failed: $BASH_COMMAND (line $LINENO)" >&2' ERR
 source /usr/libexec/n1/packages.sh
 echo 'Checking signed package migration on ARM64'
 cd /fixture
 echo /fixture/repo/packages.adb > image/etc/apk/repositories.d/distfeeds.list
-mkdir -p live/etc/apk work
+mkdir -p live/etc/apk /stage/work
+df -Pk /stage/work /stage /boot
 printf 'base\nextra-app\n' > live/etc/apk/world
-n1_prepare_packages /fixture/live /fixture/image /fixture/work
+n1_prepare_packages /fixture/live /fixture/image /stage/work
 [[ $(cat "$prepared_root/usr/bin/extra-app") == app ]]
 [[ $(cat "$prepared_root/usr/lib/extra-dep/data") == dependency ]]
 grep -Fx extra-app "$prepared_root/etc/apk/world"
@@ -116,6 +124,7 @@ umount "$work/result"
 rmdir "$live/stage/next/boot-backup" "$live/stage/next"
 run_inside "$b" "$a" <<'ARM'
 source /test-upgrade
+trap 'echo "ARM64 test failed: $BASH_COMMAND (line $LINENO)" >&2' ERR
 echo 'Checking factory reset from the retained archive'
 stage=/stage
 upload=/stage/firmware.img.gz
