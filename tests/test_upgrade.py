@@ -315,6 +315,8 @@ unmount_loop_auto
         'etc/modules.d/old-module': 'old-module\n',
         'etc/sysupgrade.conf': '/etc/modules.d/old-module\n/etc/n1-build/build.env\n/etc/rc.common\n'
                                './etc/rc.common\n./etc/custom-prefs\n',
+        'lib/upgrade/keep.d/optional': '/etc/dnsmasq.d/\n/www/luci-static/carbon/custom/\n/etc/extra-prefs/\n/etc/not-set-*/\n',
+        'etc/extra-prefs/local': 'keep directory settings\n',
         'etc/custom-prefs': 'keep user preferences\n',
         'etc/rc.common': 'old service helper\n',
         'etc/n1-build/build.env': 'KERNEL_RELEASE=6.18.67-flippy-95+\n',
@@ -548,6 +550,8 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
             if mode.startswith('keep'):
                 assert 'cron enable' in calls
                 assert (installed / 'etc/rc.common').read_text() == 'new service helper\n'
+                assert (installed / 'etc/extra-prefs/local').read_text() == 'keep directory settings\n'
+                assert not (installed / 'etc/dnsmasq.d').exists()
                 assert (installed / 'etc/custom-prefs').read_text() == 'keep user preferences\n'
                 assert (installed / 'tmp/lock/procd_cron.lock').is_file()
                 assert (installed / 'etc/config/network').read_text() == 'custom network\n'

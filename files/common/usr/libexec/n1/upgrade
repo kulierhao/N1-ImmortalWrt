@@ -296,14 +296,32 @@ preserve() {
             fi
         done <"$manifest"
     done
+    local directory matches=$stage/keep-matches
     for manifest in /etc/sysupgrade.conf /lib/upgrade/keep.d/*; do
         [[ -f "$manifest" ]] || continue
         while read -r path || [[ -n "$path" ]]; do
             path=${path%%#*}; path=${path#/}
             [[ -n "$path" ]] || continue
-            while IFS= read -r path; do paths+=("${path#/}"); done < <(compgen -G "/$path" || true)
+            # Bash may return a nonexistent literal when the pattern ends
+            # in a slash. Match first, then enforce the directory type.
+            directory=0
+            if [[ "$path" == */ ]]; then
+                directory=1
+                path=${path%/}
+                [[ -n "$path" && "$path" != */ ]] || die '备份路径不安全'
+            fi
+            compgen -G "/$path" >"$matches" || {
+                [[ $? == 1 ]] || die '配置文件清单读取失败，已停止升级'
+            }
+            while IFS= read -r path; do
+                if (( directory )); then
+                    [[ -d "$path" && ! -L "$path" ]] || die '配置文件清单读取失败，已停止升级'
+                fi
+                paths+=("${path#/}")
+            done <"$matches"
         done <"$manifest"
     done
+    rm -f "$matches"
     : >"$stage/settings.list0"
     # A process substitution masks find's exit status. Reject even a partial
     # listing before we archive settings or format the inactive partition.
