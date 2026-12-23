@@ -29,9 +29,23 @@ expect() {
     [ "$actual" = "$2" ] || { echo "$1 expected $2, got $actual" >&2; exit 1; }
 }
 apply_defaults
-# This read-only operation must work without an eMMC device.
+# Exercise real sysupgrade -l on a disposable system without eMMC.
+mkdir /etc/n1-demo
+echo /etc/n1-demo/ >/lib/upgrade/keep.d/n1-demo
+echo sample >"/etc/n1-demo/with space"
+echo /etc/n1-local.conf >>/etc/sysupgrade.conf
+echo local >/etc/n1-local.conf
+echo original >/etc/n1-unchanged.conf
+echo modified >/etc/n1-changed.conf
+checksum=$(sha256sum /etc/n1-unchanged.conf)
+printf '/etc/n1-unchanged.conf %s\n/etc/n1-changed.conf %s\n' "${checksum%% *}" "${checksum%% *}" > /lib/apk/packages/n1-demo.conffiles_static
 paths=$(/usr/libexec/n1/backup --lang=zh-cn list)
-printf '%s\n' "$paths" | grep -Fq './etc/config/'
+for file in etc/config/firewall "etc/n1-demo/with space" etc/n1-local.conf etc/n1-changed.conf; do
+    [ "$(printf '%s\n' "$paths" | grep -Fxc "./$file")" = 1 ]
+done
+for file in etc/config/fstab etc/passwd etc/rc.local etc/n1-unchanged.conf; do
+    if printf '%s\n' "$paths" | grep -Fxq "./$file"; then exit 1; fi
+done
 # Exercise the packaged helper with a real archive, without invoking restore.
 upload=/tmp/n1-config.tar.gz
 tar -czf "$upload" -C / ./etc/config/firewall

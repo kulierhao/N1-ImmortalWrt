@@ -17,28 +17,16 @@ if [[ -e "$BACKUP_DIR/.n1-restore" || -L "$BACKUP_DIR/.n1-restore" ]]; then
     echo '配置恢复未完成。请勿重启设备，请检查 /.reserved/.n1-restore。' >&2
     exit 1
 fi
-# Project configuration paths; no generic application defaults.
-backup_list_conf="/etc/amlogic_backup_list.conf"
-[[ -s "$backup_list_conf" ]] || { echo "配置备份清单不存在" >&2; exit 1; }
-BACKUP_LIST=""
-while IFS= read -r line || [[ -n "$line" ]]; do
-    line=${line%%#*}
-    BACKUP_LIST+="$line "
-done <"$backup_list_conf"
 ''' + s[b:]
+assert s.count('    echo "${BACKUP_LIST}"') == 1
+s = s.replace('    echo "${BACKUP_LIST}"', '    exec /usr/libexec/n1/backup discover')
 a = s.index('    eval tar czf "${BACKUP_FILE}" "${BACKUP_LIST}" 2>/dev/null\n')
 b = s.index('\n}\n', a)
-s = s[:a] + '''    local -a paths=()
-    local pattern path
-    # Skip absent optional paths without hiding real tar failures; no eval.
-    for pattern in $BACKUP_LIST; do
-        while IFS= read -r path; do
-            [[ -e "$path" || -L "$path" ]] && paths+=("$path")
-        done < <(compgen -G "$pattern" || true)
-    done
-    [[ ${#paths[@]} -gt 0 ]] || error_msg "没有可备份的文件"
-    local temporary="${BACKUP_FILE}.tmp"
-    if ! (umask 077; tar --dereference --hard-dereference -czpf "$temporary" -- "${paths[@]}"); then
+s = s[:a] + '''    local temporary="${BACKUP_FILE}.tmp"
+    manifest=$(mktemp) || exit 1
+    trap 'rm -f -- "$manifest"' EXIT
+    /usr/libexec/n1/backup discover >"$manifest" || exit 1
+    if ! (umask 077; tar --no-recursion --hard-dereference -czpf "$temporary" --verbatim-files-from -T "$manifest"); then
         rm -f "$temporary"
         error_msg "备份失败，原备份未覆盖"
     fi

@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as temp:
     rules = base / 'backup.list'
     defaults = (project / 'files/common/etc/amlogic_backup_list.conf').read_text()
     rules.write_text(defaults)
-    source = source.replace('/etc/amlogic_backup_list.conf', str(rules))
+    source = source.replace('/etc/amlogic_backup_list.conf', str(rules)).replace('cd / ||', f'cd {base} ||')
     helper.write_text(source)
     helper.chmod(0o755)
 

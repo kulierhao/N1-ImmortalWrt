@@ -53,7 +53,7 @@
   "The current backup list and mount settings will be retained.": "将保留当前备份清单和挂载设置。",
   "Upload a firmware image (.img.gz) for this device to replace the running firmware.": "上传适用于本设备的固件文件（.img.gz）以更新正在运行的固件。",
   "To restore configuration files, you can upload a previously generated backup archive here. To reset the firmware to its initial state, click \"Perform reset\" (only possible when booted from eMMC).": "上传备份存档以恢复配置。要将固件恢复到初始状态，请单击“执行重置”（仅适用于从 eMMC 启动的系统）。",
-  "Specify the files and directories to include in the backup.": "指定备份时需要包含的文件和目录。",
+  "Specify the files and directories to include in the backup. Configuration files selected by the system are also included.": "指定备份时需要包含的文件和目录。系统选定的配置文件也将一并备份。",
   "Reset to defaults?": "重置为默认？",
   "The device will reboot and use the default management address.": "设备将重启，并使用默认管理地址。",
   "Restoring system files…": "正在恢复系统文件…",

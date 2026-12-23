@@ -38,27 +38,42 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'ZSTD_LEVEL=1' in s and "option options 'compress=zstd:${ZSTD_LEVEL}'" in s
     block=s[a:b].replace('cd /','cd "$LIVE"')
     live=base/'live';live.mkdir();(live/'settings').write_text('configuration')
-    (live/'linked').symlink_to('settings')
+    block=block.replace('/usr/libexec/n1/backup',str(tools/'discover'))
+    discovery=(project/'files/common/usr/libexec/n1/backup').read_text()
+    discovery=discovery.replace('cd / ||', 'cd "$LIVE" ||').replace('read_rules /etc/', 'read_rules ./etc/')
+    tool('discover', discovery)
+    tool('sysupgrade', '#!/bin/sh\n[ "$1" = -l ] || exit 1\necho /etc/passwd\n')
+    (live/'etc').mkdir()
+    (live/'etc/amlogic_backup_list.conf').write_text('./settings ./hardlinked ./optional-missing')
+
     os.link(live/'settings', live/'hardlinked')
     backup=base/'output';backup.mkdir()
     header='error_msg() { echo "$*" >&2; exit 1; };\n'
-    settings={**env,'LIVE':str(live),'BACKUP_DIR':str(backup),'BACKUP_FILE':str(backup/'config.tar.gz'),'BACKUP_LIST':'./settings ./linked ./hardlinked ./optional-missing'}
+    settings={**env,'LIVE':str(live),'BACKUP_DIR':str(backup),'BACKUP_FILE':str(backup/'config.tar.gz')}
     r=subprocess.run(['bash','-c',header+block+'\nbackup'],env=settings,capture_output=True,text=True)
     assert r.returncode==0,r.stderr
     subprocess.run(['tar','-tzf',str(backup/'config.tar.gz')],check=True,stdout=subprocess.DEVNULL)
     # A generated backup contains file content, so its own restore checker
-    # accepts configurations stored behind symlinks and hard links.
+    # accepts configurations stored behind hard links.
     with tarfile.open(backup/'config.tar.gz') as archive:
         assert all(m.isfile() or m.isdir() for m in archive)
-        assert archive.extractfile('./linked').read()==b'configuration'
+
         assert archive.extractfile('./hardlinked').read()==b'configuration'
     assert not any(name in s.lower() for name in ('docker','openclash','adguardhome','transmission'))
     # A real tar failure cannot overwrite the previous valid backup.
     previous=(backup/'config.tar.gz').read_bytes()
+    (live/'optional-missing').symlink_to('settings')
+    r=subprocess.run(['bash','-c',header+block+'\nbackup'],env=settings,capture_output=True)
+    assert r.returncode and (backup/'config.tar.gz').read_bytes()==previous
+    (live/'optional-missing').unlink()
     tool('tar','#!/bin/sh\nexit 2\n')
     r=subprocess.run(['bash','-c',header+block+'\nbackup'],env=settings,capture_output=True)
     assert r.returncode!=0 and (backup/'config.tar.gz').read_bytes()==previous
     (tools/'tar').unlink()
+    for failure in ('exit 0', 'echo /etc/passwd; exit 1'):
+        tool('sysupgrade', '#!/bin/sh\n'+failure+'\n')
+        r=subprocess.run(['bash','-c',header+block+'\nbackup'],env=settings,capture_output=True)
+        assert r.returncode and (backup/'config.tar.gz').read_bytes()==previous
     # Restore user settings without replacing the current root UUID or startup.
     restore=s[s.index('restore() {'):s.index('\ngen_fstab() {')]
     restore=restore.replace('        cd /', '        cd "$LIVE"')
@@ -71,6 +86,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rules = base/'restore.list'
     rules.write_text('./etc/config/ ./usr/bin/old ' + ' '.join(protected))
     checker = (project/'files/common/usr/libexec/n1/backup').read_text()
+    checker = checker.replace('cd / ||', 'cd "$LIVE" ||')
     checker = checker.replace('/.reserved/openwrt_config.tar.gz', str(backup/'config.tar.gz'))
     checker = checker.replace('/tmp/n1-config.tar.gz',str(browser))
     tool('backup-check', checker.replace('/etc/amlogic_backup_list.conf', str(rules)))
@@ -173,11 +189,29 @@ with tempfile.TemporaryDirectory() as tmp:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(defaults + '# old device\n' if path == policy else 'sample ' + path)
         file.chmod(0o600)
-    config = s[s.index('backup_list_conf='):s.index('\nerror_msg() {')]
-    config = config.replace('/etc/amlogic_backup_list.conf', str(original / policy))
-    subprocess.run(['bash', '-ec', header + config + block + '\nbackup'],
-                   env={**settings, 'LIVE': str(original)}, check=True, capture_output=True)
+    def manifests(root):
+        for path, text in [('etc/sysupgrade.conf', '/etc/local.conf'),
+                           ('lib/upgrade/keep.d/demo', '/etc/demo/'),
+                           ('lib/apk/packages/demo.conffiles_static', '/etc/plugin.conf hash')]:
+            item=root/path
+            item.parent.mkdir(parents=True,exist_ok=True)
+            item.write_text(text+'\n')
+    manifests(original)
+    paths += ['etc/plugin.conf','etc/demo/with space','etc/local.conf']
+    for name in paths[-3:]:
+        item=original/name
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.write_text('plugin')
+        item.chmod(0o600)
+    tool('sysupgrade', '#!/bin/sh\necho /etc/passwd\necho /etc/config/fstab\necho /etc/config/homeproxy\n'
+         'echo /etc/local.conf\necho /etc/demo/with space\necho /etc/plugin.conf\n')
+    source_env={**settings,'LIVE':str(original)}
+    shown=subprocess.check_output([tools/'discover','discover'],env=source_env,text=True).splitlines()
+    assert shown==sorted(set(shown)) and './etc/passwd' not in shown and './etc/config/fstab' not in shown
+    subprocess.run(['bash', '-ec', header + block + '\nbackup'],
+                   env=source_env, check=True, capture_output=True)
     with tarfile.open(backup / 'config.tar.gz') as archive:
+        assert archive.getnames()==shown
         names = {item.removeprefix('./') for item in archive.getnames()}
         assert not set(paths) - names, set(paths) - names
         assert 'etc/homeproxy/resources/cache.bin' not in names
@@ -187,6 +221,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (fresh / policy).write_text(current)
     rules.write_text(current)
     target = {**settings, 'LIVE': str(fresh), 'N1_BACKUP_NO_REBOOT': '1'}
+    result = subprocess.run(['bash', '-c', runner], env=target, capture_output=True, text=True)
+    assert result.returncode and 'etc/demo/with space' in result.stderr and not (fresh/'etc/config').exists(), result.stderr
+    manifests(fresh)
     result = subprocess.run(['bash', '-c', runner], env=target, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     for path in paths:

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 # N1-specific configuration backup interface; not an eMMC image backup.
@@ -11,6 +11,125 @@ archive=/.reserved/openwrt_config.tar.gz
 incoming=/tmp/n1-config.tar.gz
 die() { echo "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "请以 root 身份执行。"
+# sysupgrade -l selects files on this installation. Restore must also accept
+# declared files that are absent or unchanged on a freshly installed device.
+declare -a manual=() native=() exact=()
+read_rules() {
+    local file=$1 kind=$2 line path
+    local -a fields
+    [[ -f $file && ! -L $file ]] || die "无法读取备份清单：$file"
+    while IFS= read -r line || [[ -n $line ]]; do
+        read -ra fields <<< "${line%%#*}"
+        for path in "${fields[@]}"; do
+            path=${path#./}; path=${path#/}
+            case "/${path%/}/" in *//*|*/../*|*/./*|*\\*) die "备份路径不安全" ;; esac
+            case $kind in
+                manual) manual+=("$path") ;;
+                native) native+=("$path") ;;
+                apk) exact+=("$path"); break ;;
+            esac
+        done
+    done <"$file" || die "无法读取备份清单：$file"
+}
+
+load_rules() {
+    local file
+    cd / || exit 1
+    read_rules /etc/amlogic_backup_list.conf manual
+    (( ${#manual[@]} )) || die "配置备份清单不存在"
+    shopt -s nullglob
+    for file in ./etc/sysupgrade.conf ./lib/upgrade/keep.d/* ./lib/apk/packages/*.conffiles_static; do
+        [[ -e $file || -L $file ]] || continue
+        case $file in
+            ./lib/apk/*) read_rules "$file" apk ;;
+            *) read_rules "$file" native ;;
+        esac
+    done
+    shopt -u nullglob
+}
+
+# Automatic discovery must not import startup, account or package state.
+system_path() {
+    case "$1/" in
+        etc/config/fstab/*|etc/fstab/*|etc/amlogic_backup_list.conf/*|etc/rc.*|etc/init.d/*|etc/uci-defaults/*|\
+        etc/n1-build/*|etc/apk/*|etc/passwd/*|etc/group/*|etc/inittab/*|etc/profile*|etc/shinit/*|etc/shells/*|\
+        etc/banner/*|etc/openwrt_*|etc/flippy-openwrt-release/*|etc/hotplug.d/*|etc/modules*|etc/modprobe.d*) return 0 ;;
+        etc/*|root/*|opt/*|srv/*|www/luci-static/carbon/custom/*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+# Match globs one path component at a time, just like pathname expansion.
+matches_rule() {
+    local rest=$1 pattern=${2%/} part
+    while [[ $pattern == */* ]]; do
+        part=${pattern%%/*}
+        [[ $rest == */* && ${rest%%/*} == $part ]] || return 1
+        rest=${rest#*/}
+        pattern=${pattern#*/}
+    done
+    [[ ${rest%%/*} == $pattern ]] || return 1
+    [[ $rest != */* || $2 == */ || -d ./$2 || $3 == manual ]]
+}
+
+allowed() {
+    local item
+    # Legacy manual entries such as homeproxy/rules can be directories
+    # without a trailing slash, even if absent on the destination.
+    for item in "${manual[@]}"; do
+        matches_rule "$1" "$item" manual && return 0
+    done
+    system_path "$1" && return 1
+    for item in "${exact[@]}"; do
+        [[ $1 == "$item" ]] && return 0
+    done
+    for item in "${native[@]}"; do
+        matches_rule "$1" "$item" native && return 0
+    done
+    return 1
+}
+
+emit_path() {
+    local name=$1 prefix=$1
+    case "/$name/" in *//*|*/../*|*/./*|*\\*|*[[:cntrl:]]*) die "备份路径不安全" ;; esac
+    allowed "$name" || die "无法备份路径：$name"
+    while :; do
+        [[ ! -L ./$prefix ]] || die "无法备份路径：$name"
+        [[ $prefix == */* ]] || break
+        prefix=${prefix%/*}
+    done
+    [[ -f ./$name || -d ./$name ]] || die "无法备份路径：$name"
+    printf './%s\n' "$name"
+}
+
+discover() (
+    load_rules
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    sysupgrade -l >"$work/native" && [[ -s $work/native ]] || die "无法读取系统备份清单。"
+    {
+        while IFS= read -r path; do
+            path=${path#./}; path=${path#/}
+            system_path "$path" && continue
+            emit_path "$path"
+        done <"$work/native"
+        shopt -s nullglob
+        for pattern in "${manual[@]}"; do
+            # Expand local globs only. Never evaluate a command from a manifest.
+            for path in ./${pattern%/}; do
+                [[ -e $path || -L $path ]] || continue
+                find "$path" -print0 >"$work/tree" || die "无法读取系统备份清单。"
+                while IFS= read -r -d '' entry; do
+                    case "$entry" in ./etc/config/fstab|./etc/fstab) continue ;; esac
+                    emit_path "${entry#./}"
+                done <"$work/tree"
+            done
+        done
+    } >"$work/all"
+    [[ -s $work/all ]] || die "没有可备份的文件"
+    LC_ALL=C sort -u "$work/all"
+)
+
 verify_upload() {
     case "$2" in ''|*[!0-9a-f]*) die "备份文件已更改，请重新上传。" ;; esac
     [ "${#2}" -eq 64 ] || die "备份文件已更改，请重新上传。"
@@ -25,6 +144,7 @@ case "$1" in
         tar -tzf "$archive" >/dev/null || die "备份归档校验失败"
         printf '%s\n' "$archive"
         ;;
+    discover) discover ;;
     list)
         exec /usr/sbin/openwrt-backup -p
         ;;
@@ -49,8 +169,7 @@ case "$1" in
             verify_upload "$incoming" "$3"
         fi
         # Match the local list, never a policy supplied inside the archive.
-        set -f
-        patterns=$(sed 's/#.*//' /etc/amlogic_backup_list.conf)
+        load_rules
         list=$(mktemp) || exit 1
         trap 'rm -f "$list"' EXIT
         tar -tvzf "$incoming" >"$list" || die "配置归档损坏"
@@ -63,15 +182,7 @@ case "$1" in
             case "/$name/" in
                 *//*|*/../*|*/./*) die "配置归档包含不安全的文件路径" ;;
             esac
-            allowed=0
-            for pattern in $patterns; do
-                pattern=${pattern#./}
-                pattern=${pattern#/}
-                pattern=${pattern%/}
-                [ -n "$pattern" ] || continue
-                case "$name/" in $pattern/*) allowed=1; break ;; esac
-            done
-            [ "$allowed" = 1 ] || die "配置归档包含本机备份清单以外的路径：$entry"
+            allowed "$name" || die "配置归档包含本机备份清单以外的路径：$entry"
         done <"$list"
         cat "$list"
         ;;

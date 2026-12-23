@@ -105,7 +105,7 @@ def integrate_view(source):
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || _('Cannot read backup list'));
 \t\t\tui.showModal(_('Backup file list'), [
-\t\t\t\tE('pre', {}, res.stdout.trim().split(/\\s+/).join('\\n')),
+\t\t\t\tE('pre', {}, [ res.stdout.replace(/\\n$/, '') ]),
 \t\t\t\tE('button', { 'class': 'btn', 'click': ui.hideModal }, _('Dismiss'))
 \t\t\t]);
 \t\t}).catch(function(e) { ui.addNotification(null, E('p', {}, String(e))); });
@@ -172,7 +172,7 @@ def integrate_view(source):
 \t\to.onclick = L.bind(n1Upgrade.handleUpload, n1Upgrade);
 
 \t\ts = m.section(form.NamedSection, 'config', 'config', _('Configuration'),
-\t\t\t_('Specify the files and directories to include in the backup.'));
+\t\t\t_('Specify the files and directories to include in the backup. Configuration files selected by the system are also included.'));
 \t\ts.render = L.bind(function(view) {
 \t\t\treturn form.NamedSection.prototype.render.apply(this, this.varargs(arguments, 1))
 \t\t\t\t.then(L.bind(function(node) {

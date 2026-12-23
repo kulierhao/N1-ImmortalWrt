@@ -1,4 +1,7 @@
 {
+  "无法读取备份清单：$file": "Cannot read backup list: $file",
+  "无法备份路径：$name": "Cannot back up path: $name",
+  "无法读取系统备份清单。": "Cannot read the system backup list.",
   "请以 root 身份执行。": "Run this command as root.",
   "此操作将恢复当前固件的默认设置，并移除登录密码及自行安装的软件包。共享分区中的用户数据将予以保留。": "This will reset the current firmware to its defaults and remove the login password and additional packages. User data on the shared partition will be preserved.",
   "确定要恢复出厂设置吗？[yes/no]（默认：no）": "Reset to defaults? [yes/no] (default: no) ",
