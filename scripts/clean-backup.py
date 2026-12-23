@@ -66,7 +66,12 @@ s = s.replace(old, '''        tar xzpf "$restore_file" \\
             mv -f "$restore_file" "$BACKUP_FILE" || error_msg "保存备份失败，已停止自动重启"
             trap - EXIT
             sync || error_msg "备份同步失败，已保留原件"
-            rm -f "$candidate" || error_msg "无法清理已恢复的备份"
+            if [[ -n "${N1_RESTORE_SHA256:-}" ]]; then
+                # Another browser may already have uploaded its own archive.
+                /usr/libexec/n1/backup discard "$N1_RESTORE_SHA256" >/dev/null 2>&1 || true
+            else
+                rm -f "$candidate" || error_msg "无法清理已恢复的备份"
+            fi
         fi
 ''')
 # An explicitly uploaded archive takes priority over an older data-partition copy.
@@ -75,7 +80,11 @@ old = '''    [ -f "/tmp/upload/${BACKUP_NAME}" ] && mv -f "/tmp/upload/${BACKUP_
 '''
 assert s.count(old) == 1
 s = s.replace(old, '''    local candidate="$BACKUP_FILE" restore_file="$BACKUP_FILE" tmp
-    if [ -f "/tmp/upload/${BACKUP_NAME}" ]; then
+    if [[ -n "${N1_RESTORE_SHA256:-}" ]]; then
+        # Never fall back to an unrelated local archive for a LuCI request.
+        candidate=/tmp/n1-config.tar.gz
+        [[ -f "$candidate" ]] || error_msg "未找到有效的上传归档"
+    elif [ -f "/tmp/upload/${BACKUP_NAME}" ]; then
         candidate="/tmp/upload/${BACKUP_NAME}"
     elif [ -f "/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}" ]; then
         candidate="/mnt/${EMMC_NAME}${PARTITION_NAME}4/${BACKUP_NAME}"
@@ -88,7 +97,9 @@ s = s.replace(old, '''    local candidate="$BACKUP_FILE" restore_file="$BACKUP_F
         [[ ! -L "$candidate" ]] || error_msg "备份文件校验失败，未执行恢复"
         tmp=$(mktemp "${BACKUP_FILE}.XXXXXX") || error_msg "上传备份保存失败"
         trap 'rm -f -- "$tmp"' EXIT
-        cp "$candidate" "$tmp" && /usr/libexec/n1/backup check-local "$tmp" >/dev/null ||
+        cp "$candidate" "$tmp" || error_msg "上传备份保存失败"
+        # Verify the exact bytes tar will read, under the maintenance lock.
+        /usr/libexec/n1/backup check-local "$tmp" ${N1_RESTORE_SHA256:+"$N1_RESTORE_SHA256"} >/dev/null ||
             error_msg "备份文件校验失败，未执行恢复"
         restore_file="$tmp"
     fi

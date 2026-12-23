@@ -53,36 +53,48 @@ def integrate_view(source):
     source = replace_between(source, "\thandleFirstboot(ev) {", "\thandleRestore(ev) {", "")
     source = replace_between(source, "\thandleRestore(ev) {", "\thandleBlock(", '''
 \thandleRestore(ev) {
-\t\treturn ui.uploadFile('/tmp/n1-config.tar.gz', ev.target).then(function() {
-\t\t\treturn fs.exec('/usr/libexec/n1/backup', n1Upgrade.commandArgs([ 'check' ]));
+\t\tlet digest;
+\t\tconst discard = () => fs.exec('/usr/libexec/n1/backup', n1Upgrade.commandArgs([ 'discard', digest ])).catch(() => {});
+\t\treturn ui.uploadFile('/tmp/n1-config.tar.gz', null).then(function(reply) {
+\t\t\tif (typeof reply?.sha256sum !== 'string' || !/^[0-9a-f]{64}$/.test(reply.sha256sum))
+\t\t\t\tthrow new Error(_('Invalid backup archive'));
+\t\t\tdigest = reply.sha256sum;
+\t\t\treturn fs.exec('/usr/libexec/n1/backup', n1Upgrade.commandArgs([ 'preview', digest ]));
 \t\t}).then(function(res) {
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || _('Invalid backup archive'));
-\t\t\tui.showModal(_('Restore backup'), [
-\t\t\t\tE('p', {}, _('Restore the configuration and reboot the device?')),
+\t\t\tconst files = (res.stdout || '').trimEnd().split('\\n');
+\t\t\tif (files.pop() !== digest || !files.length)
+\t\t\t\tthrow new Error(_('The backup archive has changed. Upload it again.'));
+\t\t\tui.showModal(_('Apply backup?'), [
+\t\t\t\tE('p', {}, _('The uploaded backup archive appears to be valid and contains the files listed below. Press "Continue" to restore the backup and reboot, or "Cancel" to abort the operation.')),
+\t\t\t\tE('pre', {}, [ files.join('\\n') ]),
+\t\t\t\tE('p', {}, _('The current backup list and mount settings will be retained.')),
 \t\t\t\tE('div', { 'class': 'right' }, [
-\t\t\t\t\tE('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+\t\t\t\t\tE('button', { 'class': 'btn', 'click': () => { ui.hideModal(); return discard(); } }, _('Cancel')), ' ',
 \t\t\t\t\tE('button', {
 \t\t\t\t\t\t'class': 'btn cbi-button-action important',
-\t\t\t\t\t\t'click': ui.createHandlerFn(this, 'handleRestoreConfirm')
+\t\t\t\t\t\t'click': ui.createHandlerFn(this, 'handleRestoreConfirm', digest)
 \t\t\t\t\t}, _('Continue'))
 \t\t\t\t])
 \t\t\t]);
 \t\t}.bind(this)).catch(function(e) {
-\t\t\tui.addNotification(null, E('p', {}, String(e)));
+\t\t\tif (digest) discard();
+\t\t\tif (e.message !== _('Upload has been cancelled'))
+\t\t\t\tui.addNotification(null, E('p', {}, [ e.message || String(e) ]));
 \t\t});
 \t},
-\thandleRestoreConfirm(ev) {
+\thandleRestoreConfirm(digest, ev) {
 \t\tui.showModal(_('Restoring configuration…'), [
 \t\t\tE('p', { 'class': 'spinning' }, _('Device will reboot after restoration.'))
 \t\t]);
-\t\treturn fs.exec('/usr/libexec/n1/backup', n1Upgrade.commandArgs([ 'restore' ])).then(function(res) {
+\t\treturn fs.exec('/usr/libexec/n1/backup', n1Upgrade.commandArgs([ 'restore', digest ])).then(function(res) {
 \t\t\tif (res.code != 0)
 \t\t\t\tthrow new Error(res.stderr || res.stdout || _('Restore failed'));
 \t\t\tui.awaitReconnect(...n1Upgrade.lanAddresses(res.stdout));
 \t\t}).catch(function(e) {
 \t\t\tui.hideModal();
-\t\t\tui.addNotification(null, E('p', {}, String(e)));
+\t\t\tui.addNotification(null, E('p', {}, [ e.message || String(e) ]));
 \t\t});
 \t},
 ''')

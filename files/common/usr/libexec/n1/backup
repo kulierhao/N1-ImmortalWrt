@@ -11,6 +11,13 @@ archive=/.reserved/openwrt_config.tar.gz
 incoming=/tmp/n1-config.tar.gz
 die() { echo "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "请以 root 身份执行。"
+verify_upload() {
+    case "$2" in ''|*[!0-9a-f]*) die "备份文件已更改，请重新上传。" ;; esac
+    [ "${#2}" -eq 64 ] || die "备份文件已更改，请重新上传。"
+    [ -f "$1" ] && [ ! -L "$1" ] || die "未找到有效的上传归档"
+    sum=$(sha256sum "$1") || die "备份文件已更改，请重新上传。"
+    [ "${sum%% *}" = "$2" ] || die "备份文件已更改，请重新上传。"
+}
 case "$1" in
     create)
         /usr/sbin/openwrt-backup -b
@@ -21,9 +28,26 @@ case "$1" in
     list)
         exec /usr/sbin/openwrt-backup -p
         ;;
+    preview)
+        # List only a private copy matching this browser's upload receipt.
+        [ -f "$incoming" ] && [ ! -L "$incoming" ] || die "未找到有效的上传归档"
+        copy=$(mktemp) || exit 1
+        trap 'rm -f "$copy"' EXIT
+        cp "$incoming" "$copy"
+        "$0" check-local "$copy" "${2:-}"
+        # A partial RPC reply must never enable confirmation.
+        printf '%s\n' "$2"
+        ;;
+    discard)
+        verify_upload "$incoming" "${2:-}"
+        rm -f "$incoming"
+        ;;
     check|check-local)
         [ "$1" != check-local ] || incoming=${2:-$archive}
         [ -f "$incoming" ] && [ -s "$incoming" ] && [ ! -L "$incoming" ] || die "未找到有效的上传归档"
+        if [ "$1" = check-local ] && [ "$#" -ge 3 ]; then
+            verify_upload "$incoming" "$3"
+        fi
         # Match the local list, never a policy supplied inside the archive.
         set -f
         patterns=$(sed 's/#.*//' /etc/amlogic_backup_list.conf)
@@ -52,16 +76,14 @@ case "$1" in
         cat "$list"
         ;;
     restore)
-        "$0" check >/dev/null
-        mkdir -p -m 700 /tmp/upload
-        cp "$incoming" /tmp/upload/openwrt_config.tar.gz
-        N1_BACKUP_NO_REBOOT=1 /usr/sbin/openwrt-backup -r >&2
+        verify_upload "$incoming" "${2:-}"
+        N1_RESTORE_SHA256="$2" N1_BACKUP_NO_REBOOT=1 /usr/sbin/openwrt-backup -r >&2
         if [ "$(uci -q get network.lan.proto)" = static ]; then
             uci -q get network.lan.ipaddr || true
         fi
         (sleep 3; reboot) >/dev/null 2>&1 &
         ;;
     *)
-        die "用法：backup {create|list|check|restore}"
+        die "用法：backup {create|list|check} 或 backup {preview|restore|discard} SHA256"
         ;;
 esac

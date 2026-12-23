@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Reject unsafe uploaded N1 backup archives without touching the host root."""
+import hashlib
 import io
 import os
 import subprocess
@@ -73,7 +74,25 @@ with tempfile.TemporaryDirectory() as temp:
     helper.write_text(source.replace('/usr/sbin/openwrt-backup', str(backend))
                       .replace('/tmp/upload', str(base / 'upload')))
     archive('etc/config/network')
-    result = subprocess.run([str(helper), 'restore'], capture_output=True, text=True)
+    digest = hashlib.sha256(upload.read_bytes()).hexdigest()
+    def invoke(*args):
+        return subprocess.run([str(helper), *args], capture_output=True, text=True)
+    preview = invoke('preview', digest)
+    assert preview.returncode == 0, preview.stderr
+    assert preview.stdout.splitlines() == ['etc/config/network', digest]
+    for args in [('restore',), ('restore', 'bad'), ('preview', '0' * 64)]:
+        assert invoke(*args).returncode == 1
+    first = upload.read_bytes()
+    archive('etc/config/firewall')
+    for action in ('discard', 'restore', 'preview'):
+        assert invoke(action, digest).returncode == 1 and upload.exists()
+    other = hashlib.sha256(upload.read_bytes()).hexdigest()
+    assert invoke('discard', other).returncode == 0 and not upload.exists()
+    archive('etc/config-old/test')
+    forbidden = invoke('preview', hashlib.sha256(upload.read_bytes()).hexdigest())
+    assert forbidden.returncode and 'etc/config-old/test' in forbidden.stderr
+    upload.write_bytes(first)
+    result = invoke('restore', digest)
     assert result.returncode == 7, result.stderr
     backend.write_text('#!/bin/sh\n[ "$*" = -p ] || exit 1\necho "$N1_LANG"\n')
     for lang in ('en', 'zh-cn'):
@@ -91,7 +110,7 @@ esac
     uci.chmod(0o755)
     helper.write_text(helper.read_text().replace('(sleep 3; reboot)', '(true)'))
     for proto, addresses in [('static', '192.168.4.25/24 10.1.2.3'), ('dhcp', '')]:
-        result = subprocess.run([str(helper), 'restore'], capture_output=True, text=True,
+        result = subprocess.run([str(helper), 'restore', digest], capture_output=True, text=True,
                                 env={**os.environ, 'PATH': f'{base}:{os.environ["PATH"]}', 'LAN_PROTO': proto})
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == addresses and 'Backup restored' in result.stderr

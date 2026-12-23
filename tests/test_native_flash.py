@@ -140,26 +140,34 @@ assert.deepEqual(n1Upgrade.commandArgs(['list']), ['--lang=en', 'list']);
 async function test(code, reject, restored = '', expectedHosts = []) {
     const notifications = [];
     const reconnects = [];
-    let hidden = 0, submitted = 0;
+    let hidden = 0, submitted = 0, modal;
+    const digest = 'a'.repeat(64);
+    let receipt = digest;
     const calls = [];
     const api = { exec: async (command, args, env) => {
         assert.equal(command, '/usr/libexec/n1/backup');
         assert.equal(env, undefined);
         assert.equal(args[0], '--lang=en');
         calls.push(args[1]);
+        if (['preview', 'restore', 'discard'].includes(args[1]))
+            assert.equal(args[2], digest);
+        if (args[1] === 'preview')
+            return { code: 0, stdout: './etc/config/network\n' + receipt + '\n' };
         if (reject) throw new Error('RPC failure');
         return { code, stdout: restored, stderr: code ? 'restore failed' : '' };
     }};
     const ui = {
-        showModal() {}, hideModal() { hidden++; },
+        uploadFile: async () => ({ sha256sum: digest }),
+        showModal(title, children) { modal = { title, children }; },
+        hideModal() { modal = null; hidden++; },
         addNotification(...args) { notifications.push(args); },
         awaitReconnect(...hosts) { reconnects.push(hosts); },
-        createHandlerFn(context, method) {
+        createHandlerFn(context, method, ...args) {
             assert(context && typeof context[method] === 'function');
-            return context[method].bind(context);
+            return context[method].bind(context, ...args);
         }
     };
-    const E = () => ({ submit() { submitted++; } });
+    const E = (tag, attrs, children) => ({ tag, attrs, children, submit() { submitted++; } });
     let map, field, value;
     class Section {
         option(type, name) {
@@ -183,7 +191,11 @@ async function test(code, reject, restored = '', expectedHosts = []) {
           bind: (fn, ctx, ...args) => fn.bind(ctx, ...args) },
         { JSONMap, NamedSection: Section }, n1Upgrade);
     await view.render();
-    await view.handleRestoreConfirm({});
+    await view.handleRestore({});
+    assert.equal(modal.title, 'Apply backup?');
+    assert.deepEqual(modal.children[1].children, ['./etc/config/network']);
+    assert.deepEqual(calls, ['preview']);
+    await modal.children[3].children[2].attrs.click();
     assert.deepEqual(reconnects, code === 0 && !reject ? [expectedHosts] : []);
     assert.equal(notifications.length, code === 0 && !reject ? 0 : 1);
     assert.equal(hidden, notifications.length);
@@ -197,7 +209,7 @@ async function test(code, reject, restored = '', expectedHosts = []) {
     await pending;
     assert.equal(submitted, 1);
     await view.handleBackupList({});
-    assert.deepEqual(calls, ['restore', 'create', 'list']);
+    assert.deepEqual(calls, ['preview', 'restore', 'create', 'list']);
     assert.equal(notifications.length, 0);
 
     const path = '/etc/amlogic_backup_list.conf';
@@ -241,6 +253,14 @@ async function test(code, reject, restored = '', expectedHosts = []) {
     assert.equal(notifications.length, failures + 2);
     api.write = write;
     await Promise.all([view.handleBackupSave(map), view.handleBackupSave(map)]);
+    await view.handleRestore({});
+    await modal.children[3].children[0].attrs.click();
+    assert.equal(modal, null);
+    assert.equal(calls.at(-1), 'discard');
+    receipt = 'b'.repeat(64);
+    await view.handleRestore({});
+    assert.equal(modal, null);
+    assert.equal(calls.filter(c => c === 'restore').length, 1);
     assert.equal(writes, 3);
     assert.equal(disk, './etc/hosts\n');
 }

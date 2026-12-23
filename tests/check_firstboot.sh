@@ -32,6 +32,20 @@ apply_defaults
 # This read-only operation must work without an eMMC device.
 paths=$(/usr/libexec/n1/backup --lang=zh-cn list)
 printf '%s\n' "$paths" | grep -Fq './etc/config/'
+# Exercise the packaged helper with a real archive, without invoking restore.
+upload=/tmp/n1-config.tar.gz
+tar -czf "$upload" -C / ./etc/config/firewall
+digest=$(sha256sum "$upload")
+digest=${digest%% *}
+preview=$(/usr/libexec/n1/backup --lang=zh-cn preview "$digest")
+[ "$preview" = "./etc/config/firewall
+$digest" ]
+tar -czf "$upload" -C / ./etc/config/network
+if /usr/libexec/n1/backup --lang=en discard "$digest" 2>/dev/null; then exit 1; fi
+[ -s "$upload" ]
+digest=$(sha256sum "$upload")
+/usr/libexec/n1/backup --lang=en discard "${digest%% *}"
+[ ! -e "$upload" ]
 for key in input output forward; do expect "firewall.@defaults[0].$key" ACCEPT; done
 for key in syn_flood synflood_protect flow_offloading_hw fullcone fullcone6; do
     expect "firewall.@defaults[0].$key" 0

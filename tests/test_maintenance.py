@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Exercise backup and recovery failures in temporary directories only."""
+import hashlib
 import os
 import shutil
 import subprocess
@@ -61,6 +62,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # Restore user settings without replacing the current root UUID or startup.
     restore=s[s.index('restore() {'):s.index('\ngen_fstab() {')]
     restore=restore.replace('        cd /', '        cd "$LIVE"')
+    browser = base/'n1-config.tar.gz'
+    restore=restore.replace('/tmp/n1-config.tar.gz',str(browser))
     restore=restore.replace('/tmp/upload/',str(base/'no-upload')+'/')
     restore=restore.replace('/mnt/',str(base/'no-mount')+'/')
     protected = ['etc/config/fstab','etc/rc.local','etc/n1-build/source-commit','etc/n1-build/build-revision',
@@ -69,6 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rules.write_text('./etc/config/ ./usr/bin/old ' + ' '.join(protected))
     checker = (project/'files/common/usr/libexec/n1/backup').read_text()
     checker = checker.replace('/.reserved/openwrt_config.tar.gz', str(backup/'config.tar.gz'))
+    checker = checker.replace('/tmp/n1-config.tar.gz',str(browser))
     tool('backup-check', checker.replace('/etc/amlogic_backup_list.conf', str(rules)))
     restore=restore.replace('/usr/libexec/n1/backup',str(tools/'backup-check'))
     for name in protected:
@@ -105,6 +109,34 @@ with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(location/'openwrt_config.tar.gz','w:gz') as archive:
             data=value.encode();member=tarfile.TarInfo('./etc/config/network');member.size=len(data)
             archive.addfile(member,io.BytesIO(data))
+    # LuCI cannot fall back to either local copy. A stale confirmation must
+    # fail even if the new upload would also be a perfectly valid backup.
+    browser.write_bytes((uploaded/'openwrt_config.tar.gz').read_bytes())
+    digest = hashlib.sha256(browser.read_bytes()).hexdigest()
+    web = {**settings, 'BACKUP_NAME':browser.name, 'N1_BACKUP_NO_REBOOT':'1',
+           'N1_RESTORE_SHA256':digest}
+    network = live/'etc/config/network'
+    for replacement in (None, (data_partition/'openwrt_config.tar.gz').read_bytes()):
+        if replacement is None:
+            browser.unlink()
+        else:
+            browser.write_bytes(replacement)
+        result = subprocess.run(['bash','-c',runner],env=web,capture_output=True)
+        assert result.returncode and network.read_text() == 'old settings'
+        assert (backup/'config.tar.gz').read_bytes() == last_good
+        assert not (base/'reboot').exists() and not list(backup.glob('config.tar.gz.*'))
+    browser.write_bytes((uploaded/'openwrt_config.tar.gz').read_bytes())
+    saved_rules = rules.read_text()
+    rules.write_text('./etc/config/firewall')
+    result = subprocess.run(['bash','-c',runner],env=web,capture_output=True)
+    assert result.returncode and b'etc/config/network' in result.stderr
+    assert network.read_text() == 'old settings'
+    rules.write_text(saved_rules)
+    result = subprocess.run(['bash','-c',runner],env=web,capture_output=True)
+    assert result.returncode == 0 and network.read_text() == 'uploaded', result.stderr
+    assert not browser.exists() and not (base/'reboot').exists()
+    assert (uploaded/'openwrt_config.tar.gz').exists()
+    last_good = (backup/'config.tar.gz').read_bytes()
     # A valid upload can still fail during extraction. Keep both originals.
     incoming = uploaded / 'openwrt_config.tar.gz'
     before = incoming.read_bytes()
