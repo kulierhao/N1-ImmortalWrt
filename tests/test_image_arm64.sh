@@ -39,6 +39,7 @@ tar -xzpf "$work/image/.factory/rootfs.tar.gz" -C "$preset"
 mknod -m 666 "$preset/dev/null" c 1 3
 mknod -m 666 "$preset/dev/urandom" c 1 9
 cp tests/check_firstboot.sh "$preset/fixture/firstboot-test"
+cp tests/check_restore_arm64.sh "$preset/fixture/restore-test"
 env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C chroot "$preset" /bin/sh /fixture/firstboot-test
 
 tar -xzpf "$work/image/.factory/rootfs.tar.gz" -C "$live"

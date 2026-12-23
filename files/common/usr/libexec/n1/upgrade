@@ -746,6 +746,7 @@ main() {
     if [[ "$action" != status ]]; then
         flock -n 9 || die '系统维护任务正在进行，请稍后再试'
         [[ ! -e "$lock" && ! -L "$lock" ]] || die '系统维护任务正在进行，请稍后再试'
+        [[ ! -e /.reserved/.n1-restore && ! -L /.reserved/.n1-restore ]] || die '配置恢复未完成。请勿重启设备，请检查 /.reserved/.n1-restore。'
         stage_id=$(stat -c '%d:%i' "$stage")
         stage_idle || { hold_upgrade; exit 1; }
     fi

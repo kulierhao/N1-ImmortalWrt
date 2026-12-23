@@ -86,3 +86,4 @@ expect firewall.n1_bypass_snat.name 'Local NAT'
 expect network.globals.steering_flows 128
 expect luci.main.mediaurlbase /luci-static/bootstrap
 echo 'First-boot preset and persisted user changes passed.'
+/bin/bash /fixture/restore-test

@@ -13,6 +13,10 @@ b = s.index('\nerror_msg() {', a)
 s = s[:a] + '''mkdir -p /var/lock || exit 1
 exec 9>>/var/lock/n1-upgrade.guard || exit 1
 flock -n 9 || { echo "系统维护任务正在进行，请稍后再试" >&2; exit 1; }
+if [[ -e "$BACKUP_DIR/.n1-restore" || -L "$BACKUP_DIR/.n1-restore" ]]; then
+    echo '配置恢复未完成。请勿重启设备，请检查 /.reserved/.n1-restore。' >&2
+    exit 1
+fi
 # Project configuration paths; no generic application defaults.
 backup_list_conf="/etc/amlogic_backup_list.conf"
 [[ -s "$backup_list_conf" ]] || { echo "配置备份清单不存在" >&2; exit 1; }
@@ -45,7 +49,7 @@ s = s[:a] + '''    local -a paths=()
     exit 0''' + s[b:]
 old = '        tar xzf "${BACKUP_FILE}" 2>/dev/null && sync\n'
 assert s.count(old) == 1
-s = s.replace(old, '''        tar xzpf "$restore_file" \\
+s = s.replace(old, '''        n1_restore_config \\
             --exclude='./etc/amlogic_backup_list.conf' --exclude='etc/amlogic_backup_list.conf' \\
             --exclude='./etc/fstab' --exclude='etc/fstab' \\
             --exclude='./etc/config/fstab' --exclude='etc/config/fstab' \\
@@ -60,12 +64,10 @@ s = s.replace(old, '''        tar xzpf "$restore_file" \\
             --exclude='./lib/*' --exclude='lib/*' \\
             --exclude='./etc/init.d/*' --exclude='etc/init.d/*' \\
             --exclude='./etc/uci-defaults/*' --exclude='etc/uci-defaults/*' \\
-            || error_msg "恢复失败，已停止自动重启"
-        sync || error_msg "恢复同步失败，已停止自动重启"
+            || exit 1
         if [[ "$restore_file" != "$BACKUP_FILE" ]]; then
-            mv -f "$restore_file" "$BACKUP_FILE" || error_msg "保存备份失败，已停止自动重启"
+            rm -f "$restore_file" || error_msg "无法清理已恢复的备份"
             trap - EXIT
-            sync || error_msg "备份同步失败，已保留原件"
             if [[ -n "${N1_RESTORE_SHA256:-}" ]]; then
                 # Another browser may already have uploaded its own archive.
                 /usr/libexec/n1/backup discard "$N1_RESTORE_SHA256" >/dev/null 2>&1 || true
@@ -115,4 +117,9 @@ s = s.replace(old, '''        if [[ "${N1_BACKUP_NO_REBOOT:-0}" != 1 ]]; then
         fi
         exit 0
 ''')
+helper = Path(__file__).with_name('restore-config.sh').read_text()
+assert s.count('\ngen_fstab() {') == 1
+assert '        cd /\n        n1_restore_config' in s
+s = s.replace('        cd /\n        n1_restore_config', '        cd / || exit 1\n        n1_restore_config')
+s = s.replace('\ngen_fstab() {', '\n' + helper + '\ngen_fstab() {')
 p.write_text(s)

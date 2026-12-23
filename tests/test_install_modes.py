@@ -58,13 +58,19 @@ class FactoryInstall(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp); lock=base/'n1-install'; backend=base/'backend'
             backend.write_text('test "$(cat "$TEST_LOCK/target")" = mmcblk2 || exit 90\nexit "$TEST_RESULT"\n')
-            script='set -eu\ntarget=/dev/mmcblk2\n'+frontend[a:b].replace('/var/lock',str(base))+tail.replace('/usr/sbin/openwrt-install-amlogic',str(backend))
+            script='set -eu\ntarget=/dev/mmcblk2\n'+frontend[a:b].replace('/var/lock',str(base)).replace('/.reserved',str(base))+tail.replace('/usr/sbin/openwrt-install-amlogic',str(backend))
             with (base/'n1-upgrade.guard').open('a') as guard:
                 fcntl.flock(guard, fcntl.LOCK_EX)
                 result=subprocess.run(['sh','-c',script],capture_output=True,text=True)
                 self.assertEqual(result.returncode,1)
                 self.assertIn('系统维护任务正在进行',result.stderr)
                 self.assertFalse(lock.exists())
+            marker=base/'.n1-restore'
+            marker.mkdir()
+            result=subprocess.run(['sh','-c',script],capture_output=True,text=True)
+            self.assertIn('配置恢复未完成',result.stderr)
+            self.assertNotEqual(result.returncode,0)
+            marker.rmdir()
             for status in (0,7):
                 result=subprocess.run(['sh','-c',script],env={**os.environ,
                     'TEST_LOCK':str(lock),'TEST_RESULT':str(status)})
@@ -79,7 +85,7 @@ class FactoryInstall(unittest.TestCase):
             proof = base/'requested'
             mounts = base/'mounts'
             mounts.write_text('/dev/mmcblk2p3 / btrfs rw 0 0\n')
-            script = (source.replace('/var/lock', tmp).replace('/mnt/', tmp + '/')
+            script = (source.replace('/var/lock', tmp).replace('/.reserved', tmp).replace('/mnt/', tmp + '/')
                       .replace('/proc/mounts', str(mounts))
                       .replace('/sbin/poweroff', 'mock_shutdown')
                       .replace('sleep 10', 'true'))
@@ -100,7 +106,7 @@ class FactoryInstall(unittest.TestCase):
             with (base/'n1-upgrade.guard').open('a') as guard:
                 fcntl.flock(guard, fcntl.LOCK_EX)
                 run(75)
-            for path in ('n1-install', 'n1-upgrade', 'mmcblk2p4/.n1-upgrade/boot-backup/pending'):
+            for path in ('n1-install', 'n1-upgrade', '.n1-restore', 'mmcblk2p4/.n1-upgrade/boot-backup/pending'):
                 marker = base/path
                 marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.touch()

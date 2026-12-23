@@ -108,6 +108,8 @@ with tempfile.TemporaryDirectory() as temporary:
     boot_id = work / 'boot-id'
     boot_id.write_text('boot-id-1\n')
     source = source.replace('/proc/sys/kernel/random/boot_id', str(boot_id))
+    interrupted = work / 'restore-incomplete'
+    source = source.replace('/.reserved/.n1-restore', str(interrupted))
     helper.write_text(source)
     binary = work / 'bin'
     binary.mkdir()
@@ -166,6 +168,11 @@ umount() { [[ "$1" == "$stage/"* ]]; }
 layout() { lock=$stage/lock; root=old-root; }
 check_software() { package_count=0; }
 '''
+    interrupted.mkdir()
+    for operation in ('prepare','reset yes','start keep'):
+        result = run(check_worker + 'main ' + operation)
+        assert result.returncode and '配置恢复未完成' in result.stderr, result.stderr
+    interrupted.rmdir()
     for mode, address in [('clean', '192.168.2.253'), ('keep', '')]:
         reset()
         result = run(check_worker + f'main check {mode}; wait "$!"')

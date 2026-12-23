@@ -63,6 +63,10 @@ export N1_WRITE_VENDOR_BOOTLOADER="$vendor"
 mkdir -p /var/lock
 exec 9>>/var/lock/n1-upgrade.guard
 flock -n 9 || { echo '系统维护任务正在进行，请稍后再试' >&2; exit 1; }
+if [ -e /.reserved/.n1-restore ] || [ -L /.reserved/.n1-restore ]; then
+    echo '配置恢复未完成。请勿重启设备，请检查 /.reserved/.n1-restore。' >&2
+    exit 1
+fi
 install_lock=/var/lock/n1-install
 mkdir "$install_lock" 2>/dev/null || {
     echo '已有安装任务或安装锁未清理，请检查后再试。' >&2

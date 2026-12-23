@@ -194,6 +194,78 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (fresh / path).stat().st_mode & 0o777 == 0o600, path
     assert (fresh / policy).read_text() == current
     assert not (base / 'reboot').exists()
+    # Fail the final publication after replacing two files and adding one.
+    # Run the generated vendor restore including its normal reboot branch.
+    inject = r'''
+mv() {
+    if [[ "$2" == */new && "$3" == "$BACKUP_FILE" ]]; then
+        [[ $(cat ./etc/config/network) == replacement && -f ./etc/config/new/file ]] || exit 91
+        echo reached >"$LIVE/injected"
+        case "$FAULT" in
+            kill) kill -KILL "$BASHPID" ;;
+            term) kill -TERM "$BASHPID" ;;
+            sync) command mv "$@" && fail_sync=1; return ;;
+            *) return 1 ;;
+        esac
+    fi
+    if [[ "$FAULT" == rollback && "$2" == */undo && "$3" == ./etc/config/network ]]; then
+        return 1
+    fi
+    command mv "$@"
+}
+sync() {
+    if [[ ${fail_sync:-0} == 1 ]]; then fail_sync=0; return 1; fi
+    return 0
+}
+'''
+    for fault in ('write', 'term', 'sync', 'rollback', 'kill', 'symlink'):
+        case = base / ('fault-' + fault)
+        config_dir = case/'etc/config'
+        config_dir.mkdir(parents=True)
+        saved = case/'.reserved'
+        saved.mkdir()
+        old = saved/'openwrt_config.tar.gz'
+        old.write_bytes(b'previous archive')
+        originals = {}
+        for item in ('network', 'firewall'):
+            path = config_dir/item
+            path.write_text('original ' + item)
+            path.chmod(0o640)
+            originals[path] = path.stat().st_ino
+        if fault == 'symlink':
+            (config_dir/'new').symlink_to(base)
+        with tarfile.open(browser, 'w:gz') as archive:
+            for name in ('network', 'new/file', 'firewall'):
+                entry = tarfile.TarInfo('./etc/config/' + name)
+                entry.size = len(b'replacement')
+                archive.addfile(entry, io.BytesIO(b'replacement'))
+        params = {**settings, 'BACKUP_DIR': str(saved), 'BACKUP_FILE': str(old),
+                  'LIVE': str(case), 'FAULT': fault,
+                  'N1_RESTORE_SHA256': hashlib.sha256(browser.read_bytes()).hexdigest()}
+        result = subprocess.run(['bash','-c',inject + runner],env=params,capture_output=True,text=True)
+        assert result.returncode and not (base/'reboot').exists(), (fault,result.stderr)
+        assert browser.is_file() and old.read_bytes() == b'previous archive', fault
+        assert (case/'injected').exists() == (fault != 'symlink'), (fault,result.stderr)
+        marker = saved/'.n1-restore'
+        if fault in ('rollback','kill'):
+            assert (marker/'state').read_text().strip() == ('reverting' if fault == 'rollback' else 'applying')
+            journal = (marker/'journal').read_text()
+            assert 'etc/config/network' in journal and 'etc/config/firewall' in journal
+            assert any(p.read_text() == 'original network' for p in config_dir.glob('.n1-restore.*/original'))
+            retry = subprocess.run(['bash','-c',runner],env=params,capture_output=True)
+            assert retry.returncode and (marker/'journal').read_text() == journal
+            assert not (base/'reboot').exists()
+            continue
+        assert not marker.exists() and not list(config_dir.glob('.n1-restore.*'))
+        for path, inode in originals.items():
+            assert path.read_text() == 'original ' + path.name and path.stat().st_ino == inode
+            assert path.stat().st_mode & 0o777 == 0o640
+        if fault == 'symlink':
+            assert (config_dir/'new').is_symlink() and not (base/'file').exists()
+        else:
+            assert not (config_dir/'new').exists()
+            assert '原配置已恢复' in result.stderr, result.stderr
+    print('Restore rollback, signal, sync, incomplete recovery and link checks passed.')
 # Execute only the confirmation block: no device discovery or disk commands.
 s=(project/'files/common/usr/sbin/n1-install').read_text()
 a=s.index("printf ",s.index("export N1_EMMC_DEVICE"))

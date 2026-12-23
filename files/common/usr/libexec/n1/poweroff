@@ -6,7 +6,7 @@ mkdir -p /var/lock
 exec 9>>/var/lock/n1-upgrade.guard
 flock -n 9 || exit 75
 # A failed cleanup can leave a hold even after the worker has exited.
-for marker in /var/lock/n1-upgrade /var/lock/n1-install; do
+for marker in /var/lock/n1-upgrade /var/lock/n1-install /.reserved/.n1-restore; do
     [ ! -e "$marker" ] && [ ! -L "$marker" ] || exit 76
 done
 # Do not shut down an eMMC system whose boot files still need recovery.
