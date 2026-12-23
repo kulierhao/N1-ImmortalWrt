@@ -41,6 +41,10 @@ set_field() {
     uci -t "$delta" set "$rule.$1=$2"
 }
 previous="$(cat "$state" 2>/dev/null || true)"
+# Older installations retain the factory label on a keep upgrade.
+case "$(uci -q get "$rule.name" || true)" in
+    'N1 single-port IPv4 return path') set_field name 'N1 IPv4 Masquerade' ;;
+esac
 if [ -n "$subnets" ]; then
     # fw4 NAT fields are scalars. A logical network reference expands to all
     # its prefixes, so multiple LAN addresses need no invalid UCI lists.
@@ -60,7 +64,7 @@ if [ ! -f "$state" ] || [ "$previous" != "$subnets" ]; then
     rm -f "$state"
     /etc/init.d/firewall reload
     if [ -n "$subnets" ]; then
-        name="$(uci -q get "$rule.name" || printf '%s' 'N1 single-port IPv4 return path')"
+        name="$(uci -q get "$rule.name" || printf '%s' 'N1 IPv4 Masquerade')"
         if ! nft list chain inet fw4 srcnat_lan 2>/dev/null | grep -Fq -- "$name"; then
             logger -t n1-network 'LAN NAT rule missing after firewall reload'
             exit 1

@@ -99,7 +99,7 @@ p.write_text(json.dumps(state))
 ''')
     reload = tool('reload', '#!/bin/sh\necho reload >> "$TEST_RELOAD"\n')
     tool('sysctl', '#!/bin/sh\nexit 0\n')
-    nft = tool('nft', '#!/bin/sh\necho "N1 single-port IPv4 return path"\n')
+    nft = tool('nft', '#!/bin/sh\necho "N1 IPv4 Masquerade"\n')
     script = (project/'files/common/usr/libexec/n1/network-sync.sh').read_text()
     script=script.replace('/var/lock',str(base/'locks'))
     script=script.replace('. /lib/functions/network.sh', '. "'+str(library)+'"')
@@ -122,6 +122,14 @@ p.write_text(json.dumps(state))
     subprocess.run(['sh', str(tool('first-boot', preset))], env=env, check=True)
     assert json.loads(state.read_text())['network.lan.ipaddr'] == '192.168.2.253'
     assert json.loads(state.read_text())['network.lan.gateway'] == '192.168.2.1'
+    initial = json.loads(state.read_text())
+    assert initial['firewall.n1_bypass_snat.name'] == 'N1 IPv4 Masquerade'
+    assert initial['firewall.n1_bypass_snat.target'] == 'MASQUERADE'
+    assert initial['firewall.@defaults[0].flow_offloading'] == '0'
+    assert initial['firewall.@defaults[0].flow_offloading_hw'] == '0'
+    # A user can enable software offloading without LAN hotplug reverting it.
+    subprocess.run(['uci', 'set', 'firewall.@defaults[0].flow_offloading=1'], env=env, check=True)
+    subprocess.run(['uci', 'commit', 'firewall'], env=env, check=True)
     hotplug = (project/'files/common/etc/hotplug.d/iface/95-n1-network').read_text()
     hotplug = tool('lan-hotplug', hotplug.replace('/usr/libexec/n1/network-sync.sh', str(runner)))
     for addresses in ['192.168.2.253/24','192.168.10.2/24','10.20.3.2/23','172.16.1.2/24 10.0.0.2/24']:
@@ -135,12 +143,15 @@ p.write_text(json.dumps(state))
         assert data['network.lan.ipaddr']==addresses, 'LAN hotplug must preserve the manually saved address'
         assert data['firewall.n1_bypass_snat.src_ip']=='lan'
         assert data['firewall.n1_bypass_snat.dest_ip']=='!lan'
+        assert data['firewall.@defaults[0].flow_offloading'] == '1'
+        assert data['firewall.@defaults[0].flow_offloading_hw'] == '0'
         before=reloads.read_text()
         writes=(base/'writes').read_text()
         subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
         assert before==reloads.read_text(), 'Unchanged LAN must not reload firewall'
         assert (base/'writes').read_text()==writes, 'Unchanged LAN must not modify UCI'
     data=json.loads(state.read_text())
+    data['firewall.n1_bypass_snat.name']='N1 single-port IPv4 return path'
     data['firewall.n1_bypass_snat.src_ip']=['10.0.0.0/24']
     state.write_text(json.dumps(data))
     original_reload=reload.read_text()
@@ -151,6 +162,7 @@ p.write_text(json.dumps(state))
     subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':addresses},check=True)
     assert reloads.read_text()==before+'reload\n'
     assert json.loads(state.read_text())['firewall.n1_bypass_snat.src_ip']=='lan'
+    assert json.loads(state.read_text())['firewall.n1_bypass_snat.name']=='N1 IPv4 Masquerade'
     cache = base/'locks/n1-network.subnets'
     pending = base/'pending'
     for failure in ('set', 'commit', 'flush', 'read', 'pending', 'concurrent'):
@@ -183,6 +195,12 @@ p.write_text(json.dumps(state))
     workers=[subprocess.Popen(['sh',str(runner)],env={**env,'TEST_SUBNETS':'10.0.0.2/24'}) for _ in range(4)]
     assert all(worker.wait()==0 for worker in workers)
     assert json.loads(state.read_text())['firewall.n1_bypass_snat.src_ip']=='lan'
+    data=json.loads(state.read_text())
+    data['firewall.n1_bypass_snat.name']='Local NAT'
+    state.write_text(json.dumps(data))
+    nft.write_text('#!/bin/sh\necho "Local NAT"\n')
+    subprocess.run(['sh',str(runner)],env={**env,'TEST_SUBNETS':'192.168.60.2/24'},check=True)
+    assert json.loads(state.read_text())['firewall.n1_bypass_snat.name']=='Local NAT'
     # A successful reload which omitted the managed rule is still a failure.
     assert cache.exists()
     nft.write_text('#!/bin/sh\necho "unrelated rule"\n')
@@ -200,7 +218,7 @@ p.write_text(json.dumps(state))
         firewall=conf/'firewall'
         original="config nat 'n1_bypass_snat'\n option enabled '0'\nconfig rule 'other'\n option name 'keep'\n"
         firewall.write_text(original)
-        tool('nft', '#!/bin/sh\necho "N1 single-port IPv4 return path"\n')
+        tool('nft', '#!/bin/sh\necho "N1 IPv4 Masquerade"\n')
         tool('uci', '''#!/bin/sh
 if [ "$1" = -t ] && [ "$3" = commit ] && [ "$FAIL_COMMIT" = 1 ]; then exit 1; fi
 exec qemu-aarch64 -L "$N1_UCI_ROOT" "$N1_UCI_ROOT/sbin/uci" -c "$CONF" -C "$CONF/empty" -t "$OTHER" "$@"

@@ -124,7 +124,7 @@ assert not any(k.startswith('/sbin/sysupgrade') for k in grants)
 assert {'nf_flow_table_inet', 'nft_flow_offload'} <= set(
     (root / 'etc/modules.d/nft-offload').read_text().split())
 preset = (root / 'etc/uci-defaults/zz-spadesv-n1').read_text()
-for option, value in [('flow_offloading', '1'), ('flow_offloading_hw', '0')]:
+for option, value in [('flow_offloading', '0'), ('flow_offloading_hw', '0')]:
     assert f"set firewall.@defaults[0].{option}='{value}'" in preset
 
 # Resolve absolute target symlinks against the image, never against the host /.

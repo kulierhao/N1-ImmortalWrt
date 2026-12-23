@@ -50,7 +50,9 @@ for key in input output forward; do expect "firewall.@defaults[0].$key" ACCEPT; 
 for key in syn_flood synflood_protect flow_offloading_hw fullcone fullcone6; do
     expect "firewall.@defaults[0].$key" 0
 done
-expect 'firewall.@defaults[0].flow_offloading' 1
+expect 'firewall.@defaults[0].flow_offloading' 0
+expect firewall.n1_bypass_snat.name 'N1 IPv4 Masquerade'
+expect firewall.n1_bypass_snat.target MASQUERADE
 expect system.n1_logo.sysfs n1:white:status
 expect system.n1_logo.default 0
 expect system.n1_logo.trigger none
@@ -63,7 +65,9 @@ expect 'system.@system[0].zonename' Asia/Shanghai
 expect 'system.@system[0].timezone' CST-8
 uci set 'firewall.@defaults[0].input=REJECT'
 uci set 'firewall.@defaults[0].synflood_protect=1'
+uci set 'firewall.@defaults[0].flow_offloading=1'
 uci set 'firewall.@defaults[0].flow_offloading_hw=1'
+uci set 'firewall.n1_bypass_snat.name=Local NAT'
 uci rename system.n1_logo=user_logo
 uci set system.user_logo.trigger=timer
 uci set network.globals.steering_flows=128
@@ -76,7 +80,9 @@ expect system.user_logo.trigger timer
 if uci -q get system.n1_logo; then exit 1; fi
 expect 'firewall.@defaults[0].input' REJECT
 expect 'firewall.@defaults[0].synflood_protect' 1
+expect 'firewall.@defaults[0].flow_offloading' 1
 expect 'firewall.@defaults[0].flow_offloading_hw' 1
+expect firewall.n1_bypass_snat.name 'Local NAT'
 expect network.globals.steering_flows 128
 expect luci.main.mediaurlbase /luci-static/bootstrap
 echo 'First-boot preset and persisted user changes passed.'
