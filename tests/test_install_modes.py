@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # SPDX-FileCopyrightText: 2026 SpadesV
 """Exercise factory extraction and bootloader guards without disk access."""
+import fcntl
 import importlib.util
 import os
 import subprocess
@@ -51,18 +52,65 @@ class FactoryInstall(unittest.TestCase):
 
     def test_install_lock_cleanup(self):
         frontend=(project/'files/common/usr/sbin/n1-install').read_text()
-        a=frontend.index('install_lock=/var/lock/n1-install')
+        a=frontend.index('mkdir -p /var/lock')
         b=frontend.index('# Force a new boot-area backup',a)
         tail=frontend[frontend.index('status=0\n'):]
         with tempfile.TemporaryDirectory() as tmp:
-            base=Path(tmp); lock=base/'lock'; backend=base/'backend'
+            base=Path(tmp); lock=base/'n1-install'; backend=base/'backend'
             backend.write_text('test "$(cat "$TEST_LOCK/target")" = mmcblk2 || exit 90\nexit "$TEST_RESULT"\n')
-            script='set -eu\ntarget=/dev/mmcblk2\n'+frontend[a:b].replace('/var/lock/n1-install',str(lock))+tail.replace('/usr/sbin/openwrt-install-amlogic',str(backend))
+            script='set -eu\ntarget=/dev/mmcblk2\n'+frontend[a:b].replace('/var/lock',str(base))+tail.replace('/usr/sbin/openwrt-install-amlogic',str(backend))
+            with (base/'n1-upgrade.guard').open('a') as guard:
+                fcntl.flock(guard, fcntl.LOCK_EX)
+                result=subprocess.run(['sh','-c',script],capture_output=True,text=True)
+                self.assertEqual(result.returncode,1)
+                self.assertIn('系统维护任务正在进行',result.stderr)
+                self.assertFalse(lock.exists())
             for status in (0,7):
                 result=subprocess.run(['sh','-c',script],env={**os.environ,
                     'TEST_LOCK':str(lock),'TEST_RESULT':str(status)})
                 self.assertEqual(result.returncode,status)
                 self.assertFalse(lock.exists())
+
+    def test_luci_poweroff_guard(self):
+        source = (project/'files/common/usr/libexec/n1/poweroff').read_text()
+        self.assertEqual(source.count('/sbin/poweroff'), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            proof = base/'requested'
+            mounts = base/'mounts'
+            mounts.write_text('/dev/mmcblk2p3 / btrfs rw 0 0\n')
+            script = (source.replace('/var/lock', tmp).replace('/mnt/', tmp + '/')
+                      .replace('/proc/mounts', str(mounts))
+                      .replace('/sbin/poweroff', 'mock_shutdown')
+                      .replace('sleep 10', 'true'))
+            def run(expected, result=0):
+                stub = '''mock_shutdown() {
+    echo requested >>"$PROOF"
+    # A second writer must still be refused during the shutdown command.
+    if flock -n "$GUARD" true; then exit 90; fi
+    return "$RESULT"
+}
+'''
+                proc = subprocess.run(['sh','-c',stub + script], capture_output=True,
+                                      env=dict(os.environ, PROOF=str(proof), RESULT=str(result),
+                                               GUARD=str(base/'n1-upgrade.guard')))
+                self.assertEqual(proc.returncode, expected, proc.stderr)
+                if expected in (75, 76):
+                    self.assertFalse(proof.exists())
+            with (base/'n1-upgrade.guard').open('a') as guard:
+                fcntl.flock(guard, fcntl.LOCK_EX)
+                run(75)
+            for path in ('n1-install', 'n1-upgrade', 'mmcblk2p4/.n1-upgrade/boot-backup/pending'):
+                marker = base/path
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch()
+                run(76)
+                marker.unlink()
+            run(1, 1)
+            run(0)
+            mounts.write_text('/dev/sda2 / btrfs rw 0 0\n')
+            run(0)
+            self.assertEqual(proof.read_text().splitlines(), ['requested'] * 3)
 
     def test_unmount_before_destructive_operations(self):
         cleaned=module.clean(source)

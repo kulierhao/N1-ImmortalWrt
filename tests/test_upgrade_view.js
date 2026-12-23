@@ -247,15 +247,17 @@ async function test(keep, fail, targetAddress, expectedHost,
 async function testShutdown() {
     const shutdown = fs.readFileSync(path.join(__dirname,
         '../files/common/www/luci-static/resources/view/system/n1-poweroff.js'), 'utf8');
-    for (const result of [0, 1, null]) {
-        let modal, error;
+    for (const result of [0, 1, 75, 76, null]) {
+        let modal, error, heading, calls = 0;
         const ui = {
-            showModal: (title, body) => { modal = body; },
+            createHandlerFn: (ctx, fn) => ctx[fn].bind(ctx),
+            showModal: (title, body) => { heading = title; modal = body; },
             hideModal: () => { modal = null; },
             addNotification: (_, node) => { error = node.children; }
         };
         const api = { exec: async command => {
-            assert.equal(command, '/sbin/poweroff');
+            calls++;
+            assert.equal(command, '/usr/libexec/n1/poweroff');
             if (result === null) throw new Error('Disconnected');
             return { code: result };
         } };
@@ -271,13 +273,25 @@ async function testShutdown() {
         assert.equal(button.children, '执行关机');
         assert.equal(button.attrs.class, 'cbi-button cbi-button-negative important');
         button.attrs.click();
+        modal[1].children[0].attrs.click();
+        assert.equal(calls, 0);
+        button.attrs.click();
         assert.equal(modal[1].children[2].attrs.class, 'btn cbi-button-negative important');
         await modal[1].children[2].attrs.click();
+        assert.equal(calls, 1);
         if (result === 0) {
-            assert(modal && !error);
+            assert.equal(heading, '正在关机…');
+            assert.equal(textOf(modal), '已请求关机，请等待系统停止。');
+        } else if (result === null) {
+            assert.equal(heading, '关机状态未知');
+            assert.equal(textOf(modal), '无法确认关机请求。请确认设备已停止运行后再断开电源。');
         } else {
             assert.equal(modal, null);
-            assert.equal(error, '无法确认是否已关机，请检查设备状态。');
+            assert.equal(error, {
+                1: '关机命令执行失败。',
+                75: '已有维护任务正在运行，请查看日志。',
+                76: '维护操作尚未完成。请保持设备运行，通过 SSH 查看日志。'
+            }[result]);
         }
     }
 }

@@ -58,7 +58,7 @@ required = [
     'etc/init.d/n1-hardware', 'usr/sbin/n1-install', 'usr/sbin/emmc',
     'usr/share/luci/menu.d/n1-poweroff.json', 'usr/share/rpcd/acl.d/n1-poweroff.json',
     'www/luci-static/resources/view/system/n1-poweroff.js',
-    'usr/libexec/n1/upgrade',
+    'usr/libexec/n1/upgrade', 'usr/libexec/n1/poweroff',
     'usr/libexec/n1/packages.sh',
     'usr/libexec/n1/mounts.sh', 'etc/hotplug.d/block/10-mount',
     'etc/n1-build/identity.json', 'usr/share/n1/NOTICE',
@@ -107,6 +107,8 @@ assert "/sbin/sysupgrade" not in native_flash
 menu = json.loads((root / 'usr/share/luci/menu.d/luci-mod-system.json').read_text())
 assert menu['admin/system/flash']['action']['path'] == 'system/flash'
 carbon_menu = json.loads((root / 'usr/share/luci/menu.d/luci-theme-carbon.json').read_text())
+power_acl = json.loads((root / 'usr/share/rpcd/acl.d/n1-poweroff.json').read_text())
+assert power_acl['n1-poweroff']['write']['file'] == {'/usr/libexec/n1/poweroff': ['exec']}
 power_menu = json.loads((root / 'usr/share/luci/menu.d/n1-poweroff.json').read_text())
 assert (carbon_menu['admin/system/carbon-update']['order'] <
         menu['admin/system/reboot']['order'] <

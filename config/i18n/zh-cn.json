@@ -2,7 +2,7 @@
   "Firmware Maintainer": "固件维护",
   "Power off": "关机",
   "Confirm shutdown": "确认关机",
-  "Shutting down…": "正在关机",
+  "Shutting down…": "正在关机…",
   "Pinned version": "版本已固定",
   "Operation failed": "操作失败",
   "Cannot contact the device. Please try again.": "无法与设备通信，请重试。",
@@ -46,11 +46,9 @@
   "Restoring factory settings…": "正在重置…",
   "Factory reset failed": "重置失败",
   "After reboot, reconnect to %s.": "重启后，请使用 %s 重新连接。",
-  "Unable to confirm shutdown. Check the device status.": "无法确认是否已关机，请检查设备状态。",
   "Shuts down the operating system of your device": "关闭设备上的系统",
   "Perform shutdown": "执行关机",
   "The network connection will be interrupted. Continue?": "关机后网络连接将中断。确定继续？",
-  "Please wait for the device to shut down.": "请等待设备关机。",
   "Restore the configuration and reboot the device?": "确定要恢复配置并重启设备吗？",
   "Upload a firmware image (.img.gz) for this device to replace the running firmware.": "上传适用于本设备的固件文件（.img.gz）以更新正在运行的固件。",
   "To restore configuration files, you can upload a previously generated backup archive here. To reset the firmware to its initial state, click \"Perform reset\" (only possible when booted from eMMC).": "上传备份存档以恢复配置。要将固件恢复到初始状态，请单击“执行重置”（仅适用于从 eMMC 启动的系统）。",
@@ -62,5 +60,11 @@
   "The firmware file passed verification. Press Continue to start flashing.": "固件文件已通过校验。点击“继续”开始刷入新固件。",
   "Preparing to restore factory settings…": "正在准备重置…",
   "Finishing the factory reset…": "正在完成重置…",
-  "Connection interrupted. Checking factory reset status…": "连接中断，正在检查重置状态…"
+  "Connection interrupted. Checking factory reset status…": "连接中断，正在检查重置状态…",
+  "Shutdown requested. Wait for the system to stop.": "已请求关机，请等待系统停止。",
+  "A maintenance task is already running. Check the log.": "已有维护任务正在运行，请查看日志。",
+  "The shutdown command failed.": "关机命令执行失败。",
+  "Shutdown status unknown": "关机状态未知",
+  "Unable to confirm the shutdown request. Check the device before disconnecting power.": "无法确认关机请求。请确认设备已停止运行后再断开电源。",
+  "Maintenance is incomplete. Keep the device running and check the log via SSH.": "维护操作尚未完成。请保持设备运行，通过 SSH 查看日志。"
 }

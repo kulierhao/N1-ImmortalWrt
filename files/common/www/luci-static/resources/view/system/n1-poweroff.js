@@ -13,7 +13,7 @@ return view.extend({
             E('hr'),
             E('button', {
                 'class': 'cbi-button cbi-button-negative important',
-                'click': function() {
+                'click': () => {
                     ui.showModal(_('Confirm shutdown'), [
                         E('p', {}, _('The network connection will be interrupted. Continue?')),
                         E('div', { 'class': 'right' }, [
@@ -21,22 +21,32 @@ return view.extend({
                             ' ',
                             E('button', {
                                 'class': 'btn cbi-button-negative important',
-                                'click': function() {
-                                    ui.showModal(_('Shutting down…'), E('p', {}, _('Please wait for the device to shut down.')));
-                                    return fs.exec('/sbin/poweroff').then(function(result) {
-                                        if (result.code !== 0)
-                                            throw new Error();
-                                    }).catch(function() {
-                                        ui.hideModal();
-                                        ui.addNotification(null, E('p', {}, _('Unable to confirm shutdown. Check the device status.')));
-                                    });
-                                }
+                                'click': ui.createHandlerFn(this, 'handleShutdown')
                             }, _('Power off'))
                         ])
                     ]);
                 }
             }, _('Perform shutdown'))
         ]);
+    },
+    handleShutdown: function() {
+        return fs.exec('/usr/libexec/n1/poweroff').then(function(result) {
+            if (result.code !== 0) {
+                ui.hideModal();
+                const reason = result.code === 75 ? _('A maintenance task is already running. Check the log.')
+                    : result.code === 76 ? _('Maintenance is incomplete. Keep the device running and check the log via SSH.')
+                    : _('The shutdown command failed.');
+                ui.addNotification(null, E('p', {}, reason));
+                return;
+            }
+            ui.showModal(_('Shutting down…'), [
+                E('p', { 'class': 'spinning' }, _('Shutdown requested. Wait for the system to stop.'))
+            ]);
+        }).catch(function() {
+            ui.showModal(_('Shutdown status unknown'), [
+                E('p', {}, _('Unable to confirm the shutdown request. Check the device before disconnecting power.'))
+            ]);
+        });
     },
     handleSave: null,
     handleSaveApply: null,

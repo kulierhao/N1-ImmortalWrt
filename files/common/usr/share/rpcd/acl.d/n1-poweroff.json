@@ -3,7 +3,7 @@
     "description": "Shut down the N1 system",
     "write": {
       "ubus": { "file": [ "exec" ] },
-      "file": { "/sbin/poweroff": [ "exec" ] }
+      "file": { "/usr/libexec/n1/poweroff": [ "exec" ] }
     }
   }
 }

@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# LuCI only. Serialize with the N1 writers, including the USB installer.
+set -eu
+mkdir -p /var/lock
+exec 9>>/var/lock/n1-upgrade.guard
+flock -n 9 || exit 75
+# A failed cleanup can leave a hold even after the worker has exited.
+for marker in /var/lock/n1-upgrade /var/lock/n1-install; do
+    [ ! -e "$marker" ] && [ ! -L "$marker" ] || exit 76
+done
+# Do not shut down an eMMC system whose boot files still need recovery.
+root=$(awk '$2 == "/" {print $1; exit}' /proc/mounts)
+case "$root" in
+    /dev/mmcblk[0-9]*p[23])
+        disk=${root#/dev/}
+        pending=/mnt/${disk%p?}p4/.n1-upgrade/boot-backup/pending
+        [ ! -e "$pending" ] && [ ! -L "$pending" ] || exit 76
+        ;;
+esac
+/sbin/poweroff || exit 1
+# Keep fd 9 locked briefly while init stops services. Do not hold RPC open.
+sleep 10 </dev/null >/dev/null 2>&1 &
