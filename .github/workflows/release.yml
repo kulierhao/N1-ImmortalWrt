@@ -52,7 +52,6 @@ jobs:
           test -s "${images[0]}"
           [[ "${images[0]}" =~ ^immortalwrt-[0-9a-z.+-]+\.img\.gz$ ]]
           [[ $(sha256sum -- "${images[0]}") == "$(cat SHA256SUMS)" ]]
-
       - name: 重新核对发布编号
         id: series_number
         run: bash scripts/next-revision.sh
@@ -119,12 +118,9 @@ jobs:
           fi
           {
             printf 'ImmortalWrt %s · Kernel %s  \n' "$FIRMWARE_VERSION" "$KERNEL_RELEASE"
-            app_version=$(awk -F= '$1=="luci-app-homeproxy" { print $2 }' firmware/resolved-package-versions.txt)
-            core_version=$(awk -F= '$1=="sing-box" { print $2 }' firmware/resolved-package-versions.txt)
-            [[ "$app_version" =~ ^[a-zA-Z0-9.+_~:-]+$ && "$core_version" =~ ^[a-zA-Z0-9.+_~:-]+$ ]]
-            printf 'Carbon %s · HomeProxy %s · sing-box %s\n\n' "$CARBON_PACKAGE_VERSION" "$app_version" "$core_version"
+            printf 'Carbon %s · Lite Edition\n\n' "$CARBON_PACKAGE_VERSION"
             printf '默认地址：`%s` · 用户：`root` · 密码：空\n\n' "$N1_DEFAULT_LAN_IP"
-            printf '[安装说明](https://github.com/%s#-刷入-emmc) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
+            printf '[安装说明](https://github.com) · 下载后请校验 `SHA256SUMS`。安装到 eMMC 会清除原有数据。\n' "$GH_REPO"
             printf '\n%s\n' "$marker"
           } > release-notes.md
           if [ "$state" = create ]; then
