@@ -173,7 +173,7 @@ check_software() { package_count=0; }
         result = run(check_worker + 'main ' + operation)
         assert result.returncode and '配置恢复未完成' in result.stderr, result.stderr
     interrupted.rmdir()
-    for mode, address in [('clean', '192.168.2.253'), ('keep', '')]:
+    for mode, address in [('clean', '192.168.2.20'), ('keep', '')]:
         reset()
         result = run(check_worker + f'main check {mode}; wait "$!"')
         assert result.returncode == 0, result.stderr
@@ -504,7 +504,7 @@ if [[ "$mode" == keep* || "$mode" == owner-failure ]]; then install keep "$3"; e
                                  checksum(upload), str(image_root), str(runtime), str(oldroot), mode],
                                 capture_output=True, text=True, env=env)
         if mode.startswith('reset'):
-            assert result.stdout.strip() == '192.168.2.253', result.stderr
+            assert result.stdout.strip() == '192.168.2.20', result.stderr
             assert (work / 'user-file').read_text() == 'userdata\n'
         assert not (stage / 'next').exists()
         if mode in ['backup-failure', 'backup-verify', 'reset-full', 'late-full', 'copy-failure']:
