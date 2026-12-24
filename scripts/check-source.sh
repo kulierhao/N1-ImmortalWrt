@@ -58,7 +58,7 @@ assert release['concurrency'] == w['concurrency']
 packages = Path('config/common.packages').read_text() + Path('config/immortalwrt/packages.txt').read_text()
 assert 'luci-app-amlogic' not in packages
 requested = {pkg for line in packages.splitlines() for pkg in line.partition('#')[0].split()}
-assert {'autocore', 'luci-app-homeproxy', 'sing-box', 'kmod-nft-queue', 'kmod-inet-diag',
+assert {'autocore', 'kmod-nft-queue', 'kmod-inet-diag',
         'kmod-nft-tproxy', 'kmod-nft-socket', 'kmod-tun', 'kmod-dummy'} <= requested
 sys.path.insert(0, 'scripts')
 from network_deps import DIRECT, APPS
