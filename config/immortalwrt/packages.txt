@@ -1,6 +1,3 @@
-luci-app-homeproxy
-luci-i18n-homeproxy-zh-cn
-sing-box
 # SagerNet's OpenWrt APK also depends on NFQUEUE.
 kmod-nft-queue
 # Keep Nikki's kernel dependencies even if HomeProxy and sing-box are removed.
