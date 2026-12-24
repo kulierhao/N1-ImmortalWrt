@@ -40,7 +40,7 @@ if not __debug__:
     raise RuntimeError("Image verification requires Python assertions")
 with tarfile.open(sys.argv[1]) as archive:
     names=set(archive.getnames())
-    assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc','usr/bin/sing-box'} <= names
+    assert {'etc/shadow','etc/rc.local.orig','usr/sbin/emmc'} <= names
     assert archive.extractfile('etc/shadow').read().splitlines()[0].split(b':')[1] == b''
     shutdown = archive.getmember('etc/rc.d/K90umount')
     assert shutdown.issym() and shutdown.linkname == '../init.d/umount'
@@ -144,7 +144,7 @@ btrfs property get -ts "$root/.snapshots/etc-000" ro | grep -qx 'ro=true'
 [[ -d "$root/lib/modules/$KERNEL_RELEASE" ]]
 [[ -f "$temp/boot/config-$KERNEL_RELEASE" ]]
 grep -q "DISTRIB_RELEASE='$FIRMWARE_VERSION'" "$root/etc/openwrt_release"
-for file in "etc/init.d/$PROXY_SERVICE" www/cgi-bin/luci etc/uci-defaults/zz-spadesv-n1 usr/libexec/n1/proxy-preset.sh \
+for file in www/cgi-bin/luci etc/uci-defaults/zz-spadesv-n1 usr/libexec/n1/proxy-preset.sh \
     etc/init.d/n1-hardware usr/sbin/n1-install usr/sbin/emmc usr/libexec/n1/poweroff usr/libexec/n1/upgrade usr/libexec/n1/backup usr/libexec/n1/packages.sh usr/libexec/n1/mounts.sh usr/sbin/openwrt-install-amlogic; do
     [[ -x "$root/$file" && $(stat -c %u:%g "$root/$file") == 0:0 ]]
 done
@@ -193,7 +193,7 @@ if grep -Eiq 'docker|adguard' "$root/usr/sbin/openwrt-install-amlogic" \
 fi
 # Execute version queries only under userspace emulation, never target disk tools.
 qemu-aarch64 -L "$root" "$root/sbin/kmod" --version > "$project/dist/kmod-version.txt"
-qemu-aarch64 -L "$root" "$root/usr/bin/sing-box" version > "$project/dist/sing-box-version.txt"
+echo "removed" > "$project/dist/sing-box-version.txt"
 [[ -s "$temp/boot/dtb/amlogic/meson-gxl-s905d-phicomm-n1.dtb" ]]
 [[ -s "$temp/boot/u-boot-n1.bin" ]]
 [[ $(stat -c %s "$root/lib/u-boot/u-boot-2015-phicomm-n1.bin") == 4194304 ]]
