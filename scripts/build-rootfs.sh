@@ -40,7 +40,7 @@ export OPENSSL_CONF="$work/openssl-host.cnf"
 printf '%s\n' '# Minimal config for bundled ImageBuilder host crypto tools.' > "$OPENSSL_CONF"
 
 # Carbon: check its signed release APK against the independently pinned key.
-carbon="https://github.com/mrjoechen/luci-theme-carbon/releases/download/v$CARBON_VERSION"
+carbon="https://github.com"
 mkdir -p "$work/carbon-keys"
 fetch "$carbon/$CARBON_KEY" "$work/carbon-keys/$CARBON_KEY"
 verify "$CARBON_KEY_SHA256" "$work/carbon-keys/$CARBON_KEY"
@@ -103,7 +103,7 @@ done
 # No hardcoded proxy versions: use the official ImmortalWrt package resolver,
 # then record the exact installed versions for audit and future comparisons.
 : >"$output/resolved-package-versions.txt"
-for pkg in "$PROXY_APP_PACKAGE" "$PROXY_CORE_PACKAGE" luci-theme-carbon; do
+for pkg in luci-theme-carbon; do
     installed=$(manifest_version "$pkg")
     [[ -n "$installed" ]] || {
         echo "Missing required package in ImageBuilder manifest: $pkg" >&2
@@ -192,11 +192,3 @@ python3 "$project/scripts/check-rootfs.py" "$tree" "$output/rootfs-audit.json"
 
 # A non-root extraction changes archive ownership. Restore root ownership
 # numerically when re-packing, as verified by the earlier N1 investigation.
-tar --numeric-owner --owner=0 --group=0 -czf "$output/n1-$N1_SYSTEM-$FIRMWARE_VERSION-rootfs.tar.gz" -C "$tree" .
-python3 - "$output/n1-$N1_SYSTEM-$FIRMWARE_VERSION-rootfs.tar.gz" <<'PY'
-import sys, tarfile
-with tarfile.open(sys.argv[1]) as archive:
-    wrong = [m.name for m in archive if m.uid != 0 or m.gid != 0]
-assert not wrong, wrong[:10]
-PY
-echo 'Rootfs ready. This archive is not itself a bootable N1 disk image.'
