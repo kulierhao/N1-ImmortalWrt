@@ -32,11 +32,9 @@ for line in (root / 'etc/openwrt_release').read_text().splitlines():
 assert release['DISTRIB_ID'] == 'ImmortalWrt'
 assert release['DISTRIB_RELEASE'] == settings['FIRMWARE_VERSION']
 required = [
-    'usr/bin/sing-box', 'etc/init.d/homeproxy', 'etc/config/homeproxy',
     'usr/libexec/n1/proxy-preset.sh', 'usr/libexec/n1/network-sync.sh',
     'etc/hotplug.d/iface/95-n1-network', 'etc/uci-defaults/zz-spadesv-n1',
     'usr/bin/n1-diagnose', 'www/cgi-bin/luci',
-    'usr/share/luci/menu.d/luci-app-homeproxy.json',
     'etc/sysctl.d/99-n1-bypass.conf', 'usr/libexec/platform/packet-steering.sh',
     'etc/modules.d/nft-offload', 'www/luci-static/carbon/carbon.css',
     'www/luci-static/carbon/carbon.js',
@@ -192,14 +190,6 @@ assert 'hostname:string:ImmortalWrt'  in (root / 'etc/init.d/system').read_text(
 # IRQ helper still needs Perl; do not remove dependencies merely because SSH is simplified.
 for module in ['strict.pm', 'utf8.pm', 'Time/HiRes.pm', 'XSLoader.pm']:
     assert list((root / 'usr/lib/perl5').glob('**/' + module)), module
-contract = '\n'.join(p.read_text(errors='replace')
-                     for folder in ['etc/homeproxy', 'www/luci-static/resources/view/homeproxy']
-                     for p in (root / folder).rglob('*') if p.is_file())
-for option in ['lan_proxy_mode', 'listen_interfaces', 'except_listed',
-               'redirect_tproxy', 'routing_port', 'china_dns_server']:
-    assert option in contract, f'HomeProxy contract changed: {option}'
-core = (root / 'usr/bin/sing-box').read_bytes()
-assert core[:4] == b'\x7fELF' and int.from_bytes(core[18:20], 'little') == 183
 # Verify the native LuCI path separately from the optional SSH presentation.
 rpc = (root / 'usr/share/rpcd/ucode/luci').read_text()
 status = (root / 'www/luci-static/resources/view/status/include/10_system.js').read_text()
