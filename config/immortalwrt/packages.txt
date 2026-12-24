@@ -20,3 +20,16 @@ kmod-nf-ipvs
 kmod-nft-compat
 coremark
 autocore
+ucode-mod-digest
+kmod-inet-diag
+kmod-netlink-diag
+kmod-tun
+kmod-nft-core
+kmod-nf-tproxy
+kmod-nft-tproxy
+kmod-nf-socket
+kmod-nft-socket
+kmod-dummy
+kmod-nfnetlink
+kmod-nfnetlink-queue
+kmod-nft-queue
