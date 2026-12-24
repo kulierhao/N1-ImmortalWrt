@@ -18,7 +18,7 @@ tar --numeric-owner \
 tar --numeric-owner -czpf "$factory/boot.tar.gz" -C "$boot" .
 header=$(od -An -tx1 -j8 -N4 "$boot/zImage" | tr -d ' \n')
 case "$header" in 00000801) echo 0 ;; *) echo 1 ;; esac > "$factory/boot-mode"
-(cd "$root"; sha256sum usr/bin/sing-box usr/sbin/emmc usr/sbin/n1-install \
+(cd "$root"; sha256sum usr/sbin/emmc usr/sbin/n1-install \
     sbin/firstboot etc/init.d/n1-hardware usr/libexec/n1/network-sync.sh \
     usr/libexec/n1/upgrade usr/libexec/n1/backup usr/libexec/n1/packages.sh \
     usr/libexec/n1/mounts.sh etc/hotplug.d/block/10-mount \
@@ -36,3 +36,4 @@ chmod 0600 "$factory"/*
 # Reserve space for first boot and ordinary operation.
 available=$(df -Pk "$root" | awk 'NR==2 {print $4}')
 [[ "$available" -ge 262144 ]] || { echo '出厂安装文件生成后，根分区剩余空间不足 256 MiB。' >&2; exit 1; }
+
