@@ -101,15 +101,12 @@ for dev in $lan_device; do
     printf 'net.ipv4.conf.%s.send_redirects=0\n' "$dev" >> /etc/sysctl.d/100-n1-lan.conf
 done
 
-/usr/libexec/n1/proxy-preset.sh "$lan_device"
-
-for package in system network dhcp luci firewall "$PROXY_SERVICE"; do
+for package in system network dhcp luci firewall; do
     uci commit "$package"
 done
 /etc/init.d/system reload
-/etc/init.d/"$PROXY_SERVICE" enable
 /etc/init.d/n1-hardware enable
 # The selected proxy manager owns its core process.
 [ ! -x /etc/init.d/sing-box ] || /etc/init.d/sing-box disable
-logger -t n1-preset "N1 bypass preset applied; configure subscription in $PROXY_LABEL."
+logger -t n1-preset "N1 bypass preset applied."
 exit 0
