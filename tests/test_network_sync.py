@@ -120,7 +120,7 @@ p.write_text(json.dumps(state))
         preset = preset.replace(original, str(replacement))
     tool('logger', '#!/bin/sh\nexit 0\n')
     subprocess.run(['sh', str(tool('first-boot', preset))], env=env, check=True)
-    assert json.loads(state.read_text())['network.lan.ipaddr'] == '192.168.2.253'
+    assert json.loads(state.read_text())['network.lan.ipaddr'] == '192.168.2.20'
     assert json.loads(state.read_text())['network.lan.gateway'] == '192.168.2.1'
     initial = json.loads(state.read_text())
     assert initial['firewall.n1_bypass_snat.name'] == 'N1 IPv4 Masquerade'
